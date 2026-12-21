@@ -18,8 +18,8 @@ services:
       # KOBOLD_CPP_API_PASSWORD: ""   # if koboldcpp runs with --password
       # OPENAI_API_KEY: ""            # for the openai backend
       # Optional image generation server (only needed if the story enables it):
-      # LLAMATALE_IMAGE_GEN_ADDRESS: automatic1111
-      # LLAMATALE_IMAGE_GEN_PORT: 7860
+      # LLAMATALE_IMAGE_GEN_ADDRESS: comfyui
+      # LLAMATALE_IMAGE_GEN_PORT: 8188
       # MCP server port (only if you pass --mcp):
       # LLAMATALE_MCP_PORT: 8765
     # Default command runs the Prancing Llama story in MUD mode.

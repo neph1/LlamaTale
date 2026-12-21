@@ -1,7 +1,7 @@
 import datetime
 import json
 
-from tale.image_gen.automatic1111 import Automatic1111
+from tale.image_gen.comfyui import ComfyUi
 from tale.llm.contexts.CharacterContext import CharacterContext
 from tale.llm.contexts.FollowContext import FollowContext
 from tale.llm.contexts.WorldGenerationContext import WorldGenerationContext
@@ -143,8 +143,8 @@ class TestLlmUtils():
         assert(result[2].action == 'test_action3')
 
     def test_init_image_gen(self):
-        self.llm_util._init_image_gen("Automatic1111")
-        assert self.llm_util._image_gen.__class__ == Automatic1111().__class__
+        self.llm_util._init_image_gen("ComfyUi")
+        assert self.llm_util._image_gen.__class__ == ComfyUi().__class__
 
     def test_request_follow_true(self):
         self.llm_util._character.io_util.response = '{"response":"yes", "reason":"test reason"}'
