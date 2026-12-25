@@ -16,10 +16,13 @@ services:
       # backend runs as another container on this network.
       LLAMATALE_BACKEND_URL: http://koboldcpp:5001
       # KOBOLD_CPP_API_PASSWORD: ""   # if koboldcpp runs with --password
-      # OPENAI_API_KEY: ""            # for the openai backend
-      # Optional image generation server (only needed if the story enables it):
+      # OPENAI_API_KEY: ""            # for OpenAI LLM and image backends
+      # Optional image generation (only needed if the story enables it):
       # LLAMATALE_IMAGE_GEN_ADDRESS: comfyui
       # LLAMATALE_IMAGE_GEN_PORT: 8188
+      # For story image_gen: OpenAI, also set OPENAI_API_KEY and optionally:
+      # OPENAI_BASE_URL: "https://api.openai.com/v1"
+      # LLAMATALE_IMAGE_GEN_MODEL: "gpt-image-1"
       # MCP server port (only if you pass --mcp):
       # LLAMATALE_MCP_PORT: 8765
     # Default command runs the Prancing Llama story in MUD mode.

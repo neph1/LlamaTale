@@ -8,11 +8,12 @@ from tale import thread_utils
 
 
 class ImageGeneratorBase(ABC):
+    requires_server_address = True
 
-    def __init__(self, endpoint: str, address: str = 'localhost', port: int = 7860) -> None:
+    def __init__(self, endpoint: str, address: str = 'localhost', port: int = 7860, url: str = None) -> None:
         self.address = address
         self.port = port
-        self.url = f"http://{self.address}:{self.port}{endpoint}"
+        self.url = url or f"http://{self.address}:{self.port}{endpoint}"
 
     def convert_image(self, image_data: bytes, output_folder: str, image_name: str) -> bool:
         try:

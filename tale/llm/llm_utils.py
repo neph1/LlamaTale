@@ -397,6 +397,9 @@ class LlmUtil():
         """ Initialize the image generator"""
         module = importlib.import_module('tale.image_gen.' + image_gen.lower())
         clazz = getattr(module, image_gen)
+        if not getattr(clazz, 'requires_server_address', True):
+            self._image_gen = clazz()
+            return
         # Allow the image generation server address to be overridden via environment
         # variables, so containers can point at a server on another host.
         address = os.environ.get("LLAMATALE_IMAGE_GEN_ADDRESS", "127.0.0.1")

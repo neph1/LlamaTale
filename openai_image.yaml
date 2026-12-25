@@ -1,0 +1,7 @@
+BASE_URL: "https://api.openai.com/v1"
+MODEL: "gpt-image-1"
+SIZE: "1024x1024"
+REQUEST_TIMEOUT: 120
+ALWAYS_PROMPT: ""
+GENERATE_IN_BACKGROUND: False
+EXTRA_PARAMS: {}
