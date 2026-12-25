@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposal only. This PR documents a follow-up design and does not change schemas, generation calls, or runtime behavior.
+Implemented in this PR. The proposal below is retained as design context for the schema, propagation, and prompt-selection changes.
 
 ## Stack
 
@@ -48,7 +48,7 @@ Two codebase details matter for the implementation:
 - `WorldItemsResponse` is a plain container, not the Pydantic model passed to `structured_request`. The structured item model is `ItemSchema`, wrapped by `WorldItemSchema`.
 - `CharacterCard` is a dictionary, not the structured schema. The schema change belongs in `CharacterSchema`, followed by explicit propagation into the character/domain representation.
 
-The current tree has character and location image calls, but no general item image-generation call comparable to those paths. Item support therefore requires an explicit call-site decision and implementation; adding schema fields alone would not generate item images.
+Item metadata is preserved by the item loader. Item images are activated only when `generateImage` is explicitly true during location image wiring; other item spawn paths remain unchanged, so older item data does not create new image jobs.
 
 ## Implementation slices
 
@@ -95,4 +95,3 @@ The current tree has character and location image calls, but no general item ima
 - Changing ComfyUI or OpenAI-compatible request formats.
 - Making image generation mandatory for every generated entity.
 - Replacing player-facing narrative descriptions with image prompts.
-- Implementing the proposal in this documentation-only PR.

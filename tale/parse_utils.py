@@ -160,6 +160,10 @@ def load_npc(npc: dict, name: str = None, npc_type: str = 'Mob', roaming = False
 
     if parse_occupation and new_npc.stats.bodytype in wearable.dressable_body_types:
         equip_npc(new_npc, world_items)
+    if 'generateImage' in npc:
+        new_npc.generateImage = npc.get('generateImage')
+    if 'imagePrompt' in npc:
+        new_npc.imagePrompt = npc.get('imagePrompt', '')
     return new_npc
 
 

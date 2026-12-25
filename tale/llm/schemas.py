@@ -24,6 +24,8 @@ class ItemSchema(BaseModel):
     value: int = 0
     descr: str = ""
     description: str = ""
+    generateImage: Optional[bool] = None
+    imagePrompt: str = ""
 
     @classmethod
     def model_validate(cls, obj, **kwargs):
@@ -47,6 +49,8 @@ class NpcSchema(BaseModel):
     type: str = "Npc"
     hp: int = 10
     unarmed_attack: str = "FISTS"
+    generateImage: Optional[bool] = None
+    imagePrompt: str = ""
 
 
 class LocationSchema(BaseModel):
@@ -57,6 +61,8 @@ class LocationSchema(BaseModel):
     npcs: List[Union[NpcSchema, str]] = Field(default_factory=list)
     indoors: bool = False
     concealment: int = 0  # stealth concealment tier 0-4 (0 open, 4 darkness/dense fog/heavy crowd)
+    generateImage: Optional[bool] = None
+    imagePrompt: str = ""
 
     @field_validator('items', mode='before')
     @classmethod
@@ -108,6 +114,8 @@ class CharacterSchema(BaseModel):
     age: int = 30
     race: str = "human"
     occupation: str = ""
+    generateImage: Optional[bool] = None
+    imagePrompt: str = ""
 
 
 class ZoneSchema(BaseModel):

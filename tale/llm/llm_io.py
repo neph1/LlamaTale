@@ -9,8 +9,50 @@ from tale.llm.io_adapters import KoboldCppAdapter, LlamaCppAdapter
 
 T = TypeVar('T', bound=BaseModel)
 
+_IMAGE_GENERATION_FIELDS = frozenset(('generateImage', 'imagePrompt'))
+_IMAGE_PROMPT_INSTRUCTION = (
+    "\nFor each supported generated entity, include generateImage and imagePrompt. "
+    "Set generateImage to true only when an image would be useful. When true, "
+    "imagePrompt must be a concise visual prompt rather than narrative prose; "
+    "when false, leave imagePrompt empty."
+)
+
+
+def _schema_has_image_fields(value: Any) -> bool:
+    if isinstance(value, dict):
+        properties = value.get('properties')
+        if isinstance(properties, dict) and any(field in properties for field in _IMAGE_GENERATION_FIELDS):
+            return True
+        return any(_schema_has_image_fields(child) for child in value.values())
+    if isinstance(value, list):
+        return any(_schema_has_image_fields(child) for child in value)
+    return False
+
+
+def _remove_image_fields(value: Any) -> None:
+    if isinstance(value, dict):
+        properties = value.get('properties')
+        if isinstance(properties, dict):
+            for field in _IMAGE_GENERATION_FIELDS:
+                properties.pop(field, None)
+        required = value.get('required')
+        if isinstance(required, list):
+            remaining = [field for field in required if field not in _IMAGE_GENERATION_FIELDS]
+            if remaining:
+                value['required'] = remaining
+            else:
+                value.pop('required', None)
+        for child in value.values():
+            _remove_image_fields(child)
+    elif isinstance(value, list):
+        for child in value:
+            _remove_image_fields(child)
+
+
 class IoUtil():
     """ Handles connection and data retrieval from backend """
+
+    image_gen_enabled = False
 
     def __init__(self, config: dict = None, backend_config: dict = None):
         if not config:
@@ -51,7 +93,7 @@ class IoUtil():
             f"Backend returned HTTP {response.status_code}: {response.text[:500]}"
         )
 
-    def structured_request(self, request_body: dict, prompt: str, model: Type[T], context: str = '', retries: int = 1) -> T:
+    def structured_request(self, request_body: dict, prompt: str, model: Type[T], context: str = '', retries: int = 1, include_image_prompt: bool = None) -> T:
         """ Send request with JSON Schema structured output and return a validated model.
 
         The model's JSON Schema is sent via response_format so the backend constrains
@@ -62,6 +104,12 @@ class IoUtil():
         with a fresh request — truncation is transient and a re-roll often completes.
         """
         schema = model.model_json_schema()
+        if include_image_prompt is None:
+            include_image_prompt = getattr(self, 'image_gen_enabled', False)
+        if include_image_prompt and _schema_has_image_fields(schema):
+            prompt = (prompt or '') + _IMAGE_PROMPT_INSTRUCTION
+        elif not include_image_prompt:
+            _remove_image_fields(schema)
         last_exc = None
         for strict in (True, False):
             request_body['response_format'] = {
@@ -183,7 +231,7 @@ class DummyIoUtil(IoUtil):
     def stream_request(self, request_body: dict, prompt: str = None, context: str = '', io=None, wait: bool = False) -> str:
         return self._next_response(prompt)
 
-    def structured_request(self, request_body: dict, prompt: str = None, model: Type[T] = None, context: str = '', retries: int = 1) -> T:
+    def structured_request(self, request_body: dict, prompt: str = None, model: Type[T] = None, context: str = '', retries: int = 1, include_image_prompt: bool = None) -> T:
         text = self._next_response(prompt)
         try:
             return model.model_validate_json(text)
