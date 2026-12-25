@@ -79,5 +79,7 @@ class NpcAgent:
             location=location,
             asker_reason=asker_reason)
 
-    def generate_image(self, name: str, description='') -> bool:
+    def generate_image(self, name: str, description='', image_prompt: str = '') -> bool:
+        if image_prompt:
+            return self.llm_util.generate_image(name, description, image_prompt=image_prompt)
         return self.llm_util.generate_image(name, description)

@@ -228,8 +228,13 @@ class LivingNpc(Living):
                 location_description=self.location.look(exclude_living=self),
                 short_len=short_len)
             if response:
-                if not self.avatar:
-                    if self.agent.generate_image(self.name, self.description):
+                if not self.avatar and getattr(self, 'generateImage', None) is not False:
+                    image_prompt = getattr(self, 'imagePrompt', '')
+                    if image_prompt:
+                        generated = self.agent.generate_image(self.name, self.description, image_prompt=image_prompt)
+                    else:
+                        generated = self.agent.generate_image(self.name, self.description)
+                    if generated:
                         self.avatar = self.name
                 break
         if not response:
