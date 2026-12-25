@@ -365,6 +365,17 @@ class TestCombat():
         assert combat._calculate_initiative(attacker) == 50 - (attacker.stats.dexterity + attacker.stats.perception)
         assert combat._calculate_initiative(attacker) == 44
 
+    def test_calculate_initiative_none_stats(self, monkeypatch):
+        # JSON-loaded livings can have None for stats keys missing from the dict
+        # (load_stats assigns None); initiative falls back to the Stats defaults
+        attacker = LivingNpc(name='attacker', gender='m', age=42, personality='A fierce fighter')
+        defender = LivingNpc(name='defender', gender='f', age=37, personality='A fierce fighter')
+        combat = Combat([attacker], [defender])
+        attacker.stats.dexterity = None
+        attacker.stats.perception = None
+        monkeypatch.setattr('tale.combat.random.randrange', lambda a, b: 50)
+        assert combat._calculate_initiative(attacker) == 44
+
     def test_initiative_lower_roll_acts_first(self, monkeypatch):
         attacker = LivingNpc(name='attacker', gender='m', age=42, personality='A fierce fighter')
         defender = LivingNpc(name='defender', gender='f', age=37, personality='A fierce fighter')

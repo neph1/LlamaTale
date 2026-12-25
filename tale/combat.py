@@ -100,8 +100,12 @@ class Combat():
     def _calculate_initiative(self, actor: 'base.Living') -> int:
         """ Roll initiative for one combatant. Lower result acts first (house style,
         consistent with _calculate_attack_success). Dexterity + perception scale
-        the roll with progression."""
-        return random.randrange(0, 100) - (actor.stats.dexterity + actor.stats.perception)
+        the roll with progression. Livings loaded from JSON can have None for these
+        (load_stats assigns None for keys missing from the stats dict), so missing
+        values fall back to the Stats defaults of 3. """
+        dexterity = actor.stats.dexterity if actor.stats.dexterity is not None else 3
+        perception = actor.stats.perception if actor.stats.perception is not None else 3
+        return random.randrange(0, 100) - (dexterity + perception)
 
     def _roll_initiative(self, combatants: List['base.Living']) -> Dict['base.Living', int]:
         """ Roll initiative once per combatant, producing one roll per individual so
