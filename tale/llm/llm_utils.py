@@ -1,7 +1,7 @@
 from copy import deepcopy
+import importlib
 import json
 import os
-import sys
 from typing import Any, Tuple
 import yaml
 from tale.base import Location, MudObject
@@ -395,7 +395,11 @@ class LlmUtil():
 
     def _init_image_gen(self, image_gen: str):
         """ Initialize the image generator"""
-        clazz =  getattr(sys.modules['tale.image_gen.' + image_gen.lower()], image_gen)
+        module = importlib.import_module('tale.image_gen.' + image_gen.lower())
+        clazz = getattr(module, image_gen)
+        if not getattr(clazz, 'requires_server_address', True):
+            self._image_gen = clazz()
+            return
         # Allow the image generation server address to be overridden via environment
         # variables, so containers can point at a server on another host.
         address = os.environ.get("LLAMATALE_IMAGE_GEN_ADDRESS", "127.0.0.1")
