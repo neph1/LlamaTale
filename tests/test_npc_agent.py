@@ -126,8 +126,8 @@ class StubLlmUtil:
         self.calls.append(('request_follow', kwargs))
         return 'follow-response'
 
-    def generate_image(self, name, description=''):
-        self.calls.append(('generate_image', {'name': name, 'description': description}))
+    def generate_image(self, name, description='', **kwargs):
+        self.calls.append(('generate_image', {'name': name, 'description': description, **kwargs}))
         return True
 
 
@@ -185,7 +185,8 @@ class TestNpcAgent():
 
     def test_generate_image_delegation(self):
         assert self.agent.generate_image('npc', 'a description') is True
-        assert self.stub.calls[0] == ('generate_image', {'name': 'npc', 'description': 'a description'})
+        assert self.stub.calls[0] == ('generate_image', {'name': 'npc', 'description': 'a description',
+                                                         'category': None, 'tags': None, 'target': None})
 
 
 class TestLivingNpcWiring():

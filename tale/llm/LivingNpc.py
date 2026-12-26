@@ -229,8 +229,7 @@ class LivingNpc(Living):
                 short_len=short_len)
             if response:
                 if not self.avatar:
-                    if self.agent.generate_image(self.name, self.description):
-                        self.avatar = self.name
+                    self.agent.generate_image(self.name, self.description, category='npc', target=self)
                 break
         if not response:
             raise LlmResponseException("Failed to parse dialogue")
