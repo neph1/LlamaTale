@@ -18,11 +18,8 @@ class Story(JsonStory):
 
     def init(self, driver: Driver) -> None:
         super(Story, self).init(driver)
-        # The web frontend expects location.avatar to include the file extension.
-        # check_file_exists_in_resources returns just the base name, so append .jpg here.
-        for loc in self.locations.values():
-            if loc.avatar and not loc.avatar.endswith('.jpg'):
-                loc.avatar = loc.avatar + '.jpg'
+        # location.avatar now always includes the file extension (the avatar
+        # contract is normalized in tale/resources_utils.py), so no fixup needed.
 
 
 if __name__ == "__main__":

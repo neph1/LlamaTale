@@ -32,6 +32,7 @@ from tale.npc_defs import StationaryNpc
 from tale.story import GameMode
 from tale.story_context import StoryContext
 from tale.zone import Zone
+from tale.image_library import ImageLibrary, DEFAULT_LIBRARY_DIR
 
 import tale.parse_utils as parse_utils
 from tale import traps
@@ -128,6 +129,9 @@ class StoryManager:
             story._world = WorldInfo()
         if not hasattr(story, "_catalogue") or story._catalogue is None:
             story._catalogue = Catalogue()
+        # The story's curated image library (resources/library/), owned by the
+        # manager so MCP tools work even when no image backend is configured.
+        self.image_library = ImageLibrary.load_if_present(DEFAULT_LIBRARY_DIR)
         # Stage 2: a manager-owned ring buffer of wiretap events, subscribed to
         # the live world's wiretap topics so an agent can poll what is happening.
         self._events = StoryEvents(maxlen=500)
@@ -268,6 +272,7 @@ class StoryManager:
             combat_type=config.combat_type,
             lethal=config.lethal,
             custom_resources=config.custom_resources,
+            image_library=config.image_library,
             day_night=config.day_night,
             random_events=config.random_events,
             mud_host=config.mud_host,
@@ -960,6 +965,7 @@ class StoryManager:
             llm_cache_path = os.path.join(path, 'llm_cache.json')
             if os.path.exists(llm_cache_path):
                 llm_cache.load(parse_utils.load_json(llm_cache_path))
+            self.image_library = ImageLibrary.load_if_present(DEFAULT_LIBRARY_DIR)
             self._subscribe_events()   # the world was rebuilt; subscribe to its wiretaps
 
             # install the authored beats only now that the world is rebuilt, so
@@ -1503,6 +1509,72 @@ class StoryManager:
         if location is None:
             return ""
         return self._llm_util.generate_narrative_event(location)
+
+    # -- image library (curated images) -----------------------------------------
+    # The manager owns the story's ImageLibrary (resources/library/). These
+    # methods back the MCP tools: search/list/lookup are read-only, the assign
+    # tools copy the chosen library image into the web resources under the
+    # entity's expected filename and set its avatar (the standard avatar
+    # contract), so the selection takes effect immediately with no backend
+    # call.
+
+    def search_image_library(self, tags: list, category: str = '', name: str = '', limit: int = 5) -> list:
+        """Fuzzy search the image library by a list of tags (primary query),
+        optionally restricted by ``category`` and/or refined by ``name``.
+        Returns entry dicts with a ``score`` field, ranked descending; an
+        empty list when nothing matches or no library is configured."""
+        if self.image_library is None:
+            return []
+        return self.image_library.search(category=category or None, name=name or None,
+                                         tags=tags or [], limit=limit)
+
+    def get_image_library_entry(self, id: str) -> dict:
+        """Return the manifest entry dict for ``id``, or {} if unknown (or
+        no library is configured)."""
+        if self.image_library is None:
+            return {}
+        entry = self.image_library.get_by_id(id)
+        return entry.to_dict() if entry else {}
+
+    def list_image_library(self, category: str = '') -> list:
+        """Return all library entries as dicts, optionally filtered by category.
+        Empty list when no library is configured."""
+        if self.image_library is None:
+            return []
+        return [entry.to_dict() for entry in self.image_library.list_entries(category or None)]
+
+    def _assign_library_image(self, image_id: str, target) -> tuple:
+        """Resolve ``image_id`` exactly and apply the avatar contract to
+        ``target`` (copy into web resources under the target's expected
+        filename, set ``target.avatar``). The caller must hold ``self._lock``.
+        Returns ``(success, error_message)``."""
+        if self.image_library is None:
+            return False, "no image library is configured for this story"
+        entry = self.image_library.get_by_id(image_id)
+        if entry is None:
+            return False, f"image '{image_id}' not found in library"
+        self.image_library.apply_to_entity(entry, target)
+        return True, ""
+
+    def set_location_image(self, zone: str, name: str, image_id: str) -> tuple:
+        """Assign a library image (by id) to a live location (zone, name).
+        Returns ``(success, error_message)``."""
+        with self._lock:
+            if self._zone(zone) is None:
+                return False, f"zone '{zone}' not found"
+            _zone_obj, location = self._zone_location(zone, name)
+            if location is None:
+                return False, f"location '{name}' not found in zone '{zone}'"
+            return self._assign_library_image(image_id, location)
+
+    def set_npc_image(self, name: str, image_id: str) -> tuple:
+        """Assign a library image (by id) to a live NPC (by name).
+        Returns ``(success, error_message)``."""
+        with self._lock:
+            npc = self._find_living(name)
+            if npc is None or self._story.world.npcs.get(npc.name) is not npc:
+                return False, f"npc '{name}' not found"
+            return self._assign_library_image(image_id, npc)
 
     # -- LLM handoff (Phase 3) -------------------------------------------------
     # The LLM path (WorldBuilding) is a *generator*: it produces a

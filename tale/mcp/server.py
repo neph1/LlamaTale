@@ -53,8 +53,9 @@ def create_server(manager: StoryManager, port: int = DEFAULT_MCP_PORT) -> FastMC
             "live world contents, read-only live state (players, NPCs, "
             "locations, story progress, world map), event polling (observe "
             "the live world as it happens), story progression, persistence, "
-            "and LLM-backed generation. Locations and zones are identified by "
-            "name; a location is addressed as (zone, name)."
+            "the curated image library (search/assign images without "
+            "generating), and LLM-backed generation. Locations and zones are "
+            "identified by name; a location is addressed as (zone, name)."
         ),
         host="127.0.0.1",
         stateless_http=True, 
@@ -534,6 +535,50 @@ def create_server(manager: StoryManager, port: int = DEFAULT_MCP_PORT) -> FastMC
         ``zone.name``, apply it to the story, and return the serialized source
         location dict (with its new exits)."""
         return manager.generate_location(zone, name, exit_name)
+
+    # -- image library (curated images, no generation needed) -----------------
+
+    @mcp.tool()
+    def search_image_library(tags: list, category: str = '', name: str = '', limit: int = 5) -> str:
+        """Fuzzy-search the story's curated image library. ``tags`` (a list of
+        strings) is the primary query: each tag scores 1.0 on an exact match,
+        otherwise a fuzzy ratio, averaged over the query tags. ``category``
+        restricts to one library folder (npc/location/character/item);
+        ``name`` adds an exact/fuzzy name criterion. Returns a JSON array of
+        matches ranked by score: [{id, name, category, file, tags, score}].
+        Empty array when nothing matches or no library is configured."""
+        return _json(manager.search_image_library(tags, category, name, limit))
+
+    @mcp.tool()
+    def get_image_library_entry(id: str) -> dict:
+        """Return the manifest entry for a library image id:
+        {id, name, category, file, tags}. Empty dict if the id is unknown or
+        no library is configured."""
+        return manager.get_image_library_entry(id)
+
+    @mcp.tool()
+    def list_image_library(category: str = '') -> str:
+        """Return all images in the story's curated library as a JSON array of
+        {id, name, category, file, tags}, optionally filtered by category."""
+        return _json(manager.list_image_library(category))
+
+    @mcp.tool()
+    def set_location_image(zone: str, name: str, image_id: str) -> dict:
+        """Assign a curated library image (by id) to a live location (zone,
+        name). The image is copied into the web resources under the
+        location's expected filename and the location's avatar is set, so the
+        selection takes effect immediately with no image generation.
+        Returns {"success": bool, "error": str}."""
+        return _result(*manager.set_location_image(zone, name, image_id))
+
+    @mcp.tool()
+    def set_npc_image(name: str, image_id: str) -> dict:
+        """Assign a curated library image (by id) to a live NPC (by name).
+        The image is copied into the web resources under the NPC's expected
+        filename and the NPC's avatar is set, so the selection takes effect
+        immediately with no image generation.
+        Returns {"success": bool, "error": str}."""
+        return _result(*manager.set_npc_image(name, image_id))
 
     # -- prompt templates ------------------------------------------------------
 

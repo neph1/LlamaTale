@@ -293,7 +293,11 @@ class MudObject:
         self.story_data = {}  # type: Dict[Any, Any]   # not used by Tale itself, story can put custom data here. Use builtin types only.
         self.visible = True  # can this object be seen by others?
         self.hidden = False
-        self.avatar = resources_utils.check_file_exists_in_resources(self.name.strip().replace(" ", "_").lower())
+        normalized_name = self.name.strip().replace(" ", "_").lower()
+        self.avatar = resources_utils.check_file_exists_in_resources(normalized_name)
+        if not self.avatar:
+            # also consult the story's curated image library by normalized name
+            self._apply_library_avatar(normalized_name)
         self.init()
         if util.get_periodicals(self):
             # If the driver isn't up yet (e.g. objects created by the StoryManager
@@ -309,6 +313,23 @@ class MudObject:
         You can easily override this in a subclass. It is not needed to call the MudObject super class init().
         """
         pass
+
+    def _apply_library_avatar(self, normalized_name: str) -> None:
+        """Consult the story's curated image library (owned by the live
+        StoryManager) by normalized name; on a hit, copy the image into the
+        web resources under this object's expected filename and set
+        ``self.avatar``. Defensive: any failure (no manager registered, no
+        library, no match) leaves the avatar unset."""
+        try:
+            from tale import story_manager
+            library = story_manager.current().image_library
+            if library is None:
+                return
+            entry = library.get_by_name(normalized_name)
+            if entry is not None:
+                library.apply_to_entity(entry, self)
+        except Exception:
+            pass
 
     @property
     def title(self) -> str:
