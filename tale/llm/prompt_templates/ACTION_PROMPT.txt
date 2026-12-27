@@ -1,5 +1,5 @@
 <context>{context}</context>
-[USER_START]Act as as {character_name}.
+[USER_START]Act as {character_name}.
 
 Using the information supplied inside the <context> tags, pick an action according to {character_name}s description and mood. If suitable, select something to perform the action on (target).
 The action should be in the supplied list and should be related to {character_name}s goal and thoughts, or if a 'roleplay_prompt' is set, that takes precedence.

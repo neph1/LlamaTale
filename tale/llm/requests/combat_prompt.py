@@ -34,8 +34,11 @@ class CombatPrompt(LlmRequest):
                          "health": attacker.stats.hp / attacker.stats.max_hp,
                          "weapon": attacker.wielding.title}
 
-        return self.combat_prompt.format(attacker=attacker_info,
-                                                    victim=victim_info,
-                                                    attacker_msg=attacker_msg,
+        return self.combat_prompt.format(attackers=attacker_name,
+                                                    defenders=victim_name,
                                                     location=location_title,
-                                                    location_description=location_description)
+                                                    input_text=attacker_msg,
+                                                    context='',
+                                                    combat_type='',
+                                                    lethality='',
+                                                    lethality_guidance='')

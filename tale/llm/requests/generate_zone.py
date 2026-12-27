@@ -20,11 +20,6 @@ class GenerateZone(LlmRequest):
 
         prompt = llm_config.params['CREATE_ZONE_PROMPT'].format(
             context='{context}',
-            mood = parse_utils.mood_string_from_int(random.gauss(world_mood, 2)),
             direction=direction,
-            zone_info=json.dumps(current_zone_info),
-            exit_location=exit_location_name,
-            location_desc=location_desc,
-            catalogue=catalogue,
-            zone_template=llm_config.params['ZONE_TEMPLATE'])
+            zone_info=json.dumps(current_zone_info))
         return prompt

@@ -111,7 +111,7 @@ class LlmUtil():
         trimmed_message = parse_utils.remove_special_chars(str(message))
         time_of_day = ''
         if self.__story.config.day_night:
-            time_of_day = self.__story.day_cycle.time_of_day.__str__
+            time_of_day = str(self.__story.day_cycle.time_of_day)
         story_context = EvokeContext(story_context=self.__story_context, 
                                         time_of_day=time_of_day,
                                         history=rolling_prompt if not (skip_history or alt_prompt) else '', 
@@ -366,10 +366,10 @@ class LlmUtil():
         request_body = deepcopy(self.default_body)
 
         if not self.stream:
-            text = self.io_util.synchronous_request(request_body, prompt=prompt, context=context.to_prompt_string() + f'Location: {location.name, location.description};')
+            text = self.io_util.synchronous_request(request_body, prompt=prompt, context=context.to_prompt_string() + f'Location: {location.name}, {location.description};')
             location.tell(text, evoke=False)
             return text
-        text = self.io_util.stream_request(request_body=request_body, prompt=prompt, context=context.to_prompt_string() + f'Location: {location.name, location.description};', io=player)
+        text = self.io_util.stream_request(request_body=request_body, prompt=prompt, context=context.to_prompt_string() + f'Location: {location.name}, {location.description};', io=player)
         return text
     
     def generate_narrative_event(self, location: Location) -> str:
@@ -380,7 +380,7 @@ class LlmUtil():
             location_name=location.name)
         request_body = deepcopy(self.default_body)
 
-        text = self.io_util.synchronous_request(request_body, prompt=prompt, context=context.to_prompt_string() + f'Location: {location.name, location.description};')
+        text = self.io_util.synchronous_request(request_body, prompt=prompt, context=context.to_prompt_string() + f'Location: {location.name}, {location.description};')
         location.tell(text, evoke=False)
         return text
   

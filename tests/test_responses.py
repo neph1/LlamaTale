@@ -19,6 +19,12 @@ class TestFollowResponse:
         follow_response = FollowResponse(FollowSchema.model_validate(json.loads(response)))
         assert follow_response.follow == True
 
+        # regression: substring matching made "maybe"/"anyway" count as yes
+        for no_response in ('maybe', 'anyway', 'no way'):
+            response = json.dumps({"response": no_response, "reason": "because"})
+            follow_response = FollowResponse(FollowSchema.model_validate(json.loads(response)))
+            assert follow_response.follow == False
+
 
 class TestDialogueSchema:
 
