@@ -905,6 +905,16 @@ class StoryManager:
         """
         self._story.save(path, allow_absolute=True)
 
+    def export_story(self, out_dir: Optional[str] = None, description: str = "",
+                     tags: Optional[list] = None, include_memories: bool = False,
+                     include_llm_cache: bool = False) -> str:
+        """Export the current story as a shareable story pack zip and return the
+        zip path (see :func:`tale.pack.export_story`)."""
+        from tale import pack
+        with self._lock:
+            return pack.export_story(self._story, out_dir=out_dir, description=description, tags=tags,
+                                     include_memories=include_memories, include_llm_cache=include_llm_cache)
+
     def load(self, path: str) -> None:
         """Load a story from a saved directory, replacing the current state.
 

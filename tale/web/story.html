@@ -10,6 +10,7 @@
     <script type="application/javascript" src="static/sidepanel.js"></script>
     <script type="application/javascript" src="static/handle_upload.js"></script>
     <script type="application/javascript" src="static/save_story.js"></script>
+    <script type="application/javascript" src="static/export_story.js"></script>
 </head>
 <body onload="setup()">
     <div id="dialogOverlay">
@@ -48,6 +49,7 @@
                 <label for="fileInput">Load character:</label>
                 <input type="file" id="loadCharacterInput" accept=".json, .png, .jpeg, .jpg">
                 <input type="button" id="saveButton" value="Save story" onclick="showSaveDialog()" readonly/>
+                <input type="button" id="exportButton" value="Export story" onclick="exportStory()" readonly/>
             </div>
             <div class="location-container">
                 <div >

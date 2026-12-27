@@ -206,6 +206,11 @@ def load_story_config(json_file: dict):
     config.epoch = json_file.get('epoch', config.epoch)
     config.day_night = json_file.get('day_night', config.day_night)
     config.random_events = json_file.get('random_events', config.random_events)
+    config.description = json_file.get('description', '')
+    config.tags = json_file.get('tags', [])
+    config.llamatale_min_version = json_file.get('llamatale_min_version', '')
+    config.contains_code = json_file.get('contains_code', False)
+    config.include_memories = json_file.get('include_memories', False)
     return config
 
 def save_story_config(config: StoryConfig) -> dict:
@@ -245,6 +250,11 @@ def save_story_config(config: StoryConfig) -> dict:
     json_file['epoch'] = 0 # TODO: fix later
     json_file['day_night'] = config.day_night
     json_file['random_events'] = config.random_events
+    json_file['description'] = config.description
+    json_file['tags'] = config.tags
+    json_file['llamatale_min_version'] = config.llamatale_min_version
+    json_file['contains_code'] = config.contains_code
+    json_file['include_memories'] = config.include_memories
     return json_file
 
 

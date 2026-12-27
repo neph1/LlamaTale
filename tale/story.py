@@ -99,6 +99,11 @@ class StoryConfig:
         self.image_gen = None                # image generator to use for the story, or None
         self.day_night = False               # does this story have a day/night cycle?
         self.random_events = False           # does this story have random events?
+        self.description = ""                # short description of the story, used when sharing the story as a pack
+        self.tags = []                       # type: List[str]  # tags describing the story, used when sharing the story as a pack
+        self.llamatale_min_version = ""      # minimum LlamaTale version required to play this story (advisory, for shared packs)
+        self.contains_code = False           # informational flag for shared packs: does the story folder contain Python code?
+        self.include_memories = False        # shared packs: include NPC memories in the export? (off = receiver gets a fresh world)
         
     def __eq__(self, other: Any) -> bool:
         return isinstance(other, StoryConfig) and vars(self) == vars(other)

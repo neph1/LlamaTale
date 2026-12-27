@@ -48,7 +48,10 @@ class JsonStory(DynamicStory):
             if world['world'].get('item_spawners', None):
                 self._world.item_spawners = parse_utils.load_item_spawners(world['world']['item_spawners'], self._zones, self._catalogue._items)
 
-        llm_cache.load(parse_utils.load_json(self.path +'llm_cache.json'))
+        import os
+        llm_cache_path = self.path + 'llm_cache.json'
+        if os.path.exists(llm_cache_path):
+            llm_cache.load(parse_utils.load_json(llm_cache_path))
 
         # check if there are predefined items for the setting
         extra_items = generic.generic_items.get(self.check_setting(self.config.type), [])

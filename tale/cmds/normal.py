@@ -17,6 +17,7 @@ from tale.skills.skills import SkillType
 from . import abbreviations, cmd, disabled_in_gamemode, disable_notify_action, overrides_soul, no_soul_parse, wizcmd
 from .. import base
 from .. import lang
+from .. import pack
 from .. import stealth
 from .. import races
 from .. import util
@@ -48,6 +49,24 @@ def do_inventory(player: Player, parsed: base.ParseResult, ctx: util.Context) ->
             player.tell("You are carrying nothing.")
         if ctx.config.money_type:
             player.tell("Money in possession: %s." % ctx.driver.moneyfmt.display(player.money, zero_msg="you are broke"))
+
+
+@cmd("stories")
+@disable_notify_action
+def do_stories(player: Player, parsed: base.ParseResult, ctx: util.Context) -> None:
+    """List the installed stories (story packs) with author and description."""
+    stories = pack.list_stories()
+    if not stories:
+        player.tell("No stories installed.")
+        return
+    player.tell("Installed stories:", end=True)
+    for s in stories:
+        line = "  %s by %s (v%s)" % (s["name"], s["author"], s["version"])
+        if s["description"]:
+            line += " - %s" % s["description"]
+        if s["contains_code"]:
+            line += " [contains Python code: launch with --allow_python]"
+        player.tell(line, format=False)
 
 
 @cmd("locate", "search", "find")
