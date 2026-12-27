@@ -77,10 +77,8 @@ class WorldBuilding():
             location_name=location.name,
             spawn_prompt=spawn_prompt,
             items_prompt=items_prompt,
-            exit_location_name=exit_location_name,
             exit_template=llm_config.params['EXIT_TEMPLATE'],
-            npc_template=llm_config.params['NPC_TEMPLATE'],
-            location_template=llm_config.params['LOCATION_TEMPLATE'])
+            npc_template=llm_config.params['NPC_TEMPLATE'])
 
 
         request_body = deepcopy(self.default_body)
@@ -212,10 +210,7 @@ class WorldBuilding():
         prompt = llm_config.params['CREATE_ZONE_PROMPT'].format(
             context = '{context}',
             direction='',
-            zone_info='',
-            exit_location='',
-            location_desc=location_desc,
-            zone_template=llm_config.params['ZONE_TEMPLATE'])
+            zone_info='')
 
         request_body = deepcopy(self.default_body)
         try:
@@ -296,7 +291,7 @@ class WorldBuilding():
         return WorldCreaturesResponse(creatures)
 
     def generate_random_spawn(self, location: Location, context: WorldGenerationContext, zone_info: dict, world_creatures: list, world_items: list) -> bool:
-        location_info = {'name': location.title, 'description': location.look(short=True), 'exits': location.exits}
+        location_info = {'name': location.title, 'description': location.look(short=True), 'exits': list(location.exits.keys())}
         prompt = llm_config.params['PLAYER_ENTER_PROMPT'].format(context = '{context}',
                                                 npc_template=llm_config.params['NPC_TEMPLATE'],
                                                 zone_info=zone_info,
@@ -343,7 +338,7 @@ class WorldBuilding():
 
     def generate_dungeon_locations(self, context: DungeonLocationsContext) -> LocationDescriptionResponse:
         """ Generate a list of descriptins for locations in a dungeon."""
-        prompt = llm_config.params['CREATE_DUNGEON_LOCATIONS'].format(context = context.to_prompt_string(), dungeon_location_template=llm_config.params['DUNGEON_LOCATION_TEMPLATE'])
+        prompt = llm_config.params['CREATE_DUNGEON_LOCATIONS'].format(context = context.to_prompt_string())
         request_body = deepcopy(self.default_body)
         try:
             model = self.io_util.structured_request(request_body, prompt=prompt, model=DungeonLocationsSchema, context=context.to_prompt_string())
@@ -358,8 +353,7 @@ class WorldBuilding():
             context='{context}',
             location_name=location.name,
             location_description=location.description,
-            dungeon_config=dungeon_config,
-            dungeon_entrance_template=llm_config.params['DUNGEON_ENTRANCE_TEMPLATE'])
+            dungeon_config=dungeon_config)
 
         request_body = deepcopy(self.default_body)
 

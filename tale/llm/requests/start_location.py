@@ -25,7 +25,6 @@ class StartLocation(LlmRequest):
 
         prompt = self.start_location_prompt.format(
             story_type=story_type,
-            world_info=world_info,
             location_description=location.description,
             zone_info=zone_info,
             story_context=story_context,

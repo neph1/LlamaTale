@@ -21,12 +21,11 @@ class QuestBuilding():
         prompt += llm_config.params['QUEST_PROMPT'].format(
             context='{context}',
             base_quest=base_quest,
-            location_name=location.name,
             character_name=character_name,
-            character=character_card,
+            character_card=character_card,
             zone_info=zone_info)
         request_body = deepcopy(self.default_body)
-        text = self.io_util.synchronous_request(request_body, prompt=prompt, context=context)
+        text = self.io_util.synchronous_request(request_body, prompt=prompt, context=context.to_prompt_string())
         return parse_utils.trim_response(text)
 
     def generate_note_quest(self, context: WorldGenerationContext, zone_info: str) -> Quest:
@@ -35,5 +34,5 @@ class QuestBuilding():
             context='{context}',
             zone_info=zone_info)
         request_body = deepcopy(self.default_body)
-        model = self.io_util.structured_request(request_body, prompt=prompt, model=NoteQuestSchema, context=context)
+        model = self.io_util.structured_request(request_body, prompt=prompt, model=NoteQuestSchema, context=context.to_prompt_string())
         return Quest(name=model.name, type=QuestType[model.type.upper()], reason=model.reason, target=model.target)

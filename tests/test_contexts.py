@@ -14,6 +14,11 @@ class TestPromptContexts():
         context = EvokeContext(story_context='context', history='history', time_of_day='night')
         assert(context.to_prompt_string() == 'Story context:context; History:history; Time of day:night;')
 
+    def test_evoke_context_extra_context_keeps_time_of_day(self):
+        # regression: extra_context used to drop time_of_day via ternary chaining
+        context = EvokeContext(story_context='context', history='history', time_of_day='night', extra_context='extra')
+        assert(context.to_prompt_string() == 'Story context:context; History:history; extra;Time of day:night;')
+
     def test_world_generation_context(self):
         context = WorldGenerationContext(story_context='context', story_type='type', world_info='info', world_mood=1)
         assert(context.to_prompt_string() == 'Story context:context; Story type:type; World info:info; World mood: slightly friendly;')

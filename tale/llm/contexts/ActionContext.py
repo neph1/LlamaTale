@@ -25,13 +25,13 @@ class ActionContext(BaseContext):
                 if not living.alive:
                     character = character + " (dead)"
                 characters.append(character)
-        exits = self.location.exits.keys()
+        exits = list(self.location.exits.keys())
         items = [item.name for item in self.location.items if item.visible]
         examples = []
         if len(items) > 0:
-            examples.append(f'{{"goal":"", "thoughts":"I want this thing.", "action":"take", "target":{random.choice(items)}, "text":""}}')
+            examples.append(f'{{"goal":"", "thoughts":"I want this thing.", "action":"take", "target":"{random.choice(items)}", "text":""}}')
         if len(exits) > 0:
-            examples.append(f'{{"goal":"", "thoughts":"I want to go there.", "action":"move", "target":{random.choice(list(exits))}, "text":""}}')
+            examples.append(f'{{"goal":"", "thoughts":"I want to go there.", "action":"move", "target":"{random.choice(exits)}", "text":""}}')
         if len(characters) > 0:
-            examples.append(f'{{"goal":"", "thoughts":"", "action":"say", "target":{random.choice(characters)}, "text":""}}')
+            examples.append(f'{{"goal":"", "thoughts":"", "action":"say", "target":"{random.choice(characters)}", "text":""}}')
         return f"Story context:{self.story_context}; Story type:{self.story_type}; Available actions: {actions}; Location: {self.location.name}, {self.location.description}; Available exits: {exits}; Self({self.character_name}): {self.character_card}; Present items: {items}; Present characters: {characters}; History:{self.event_history}; Example actions: {', '.join(examples)};"

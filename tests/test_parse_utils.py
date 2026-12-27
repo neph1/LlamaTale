@@ -255,6 +255,12 @@ class TestParseUtils():
         assert(isinstance(parsed_items["Bottle of beer"], Drink))
         assert(isinstance(parsed_items["box"], Boxlike))
 
+    def test_remove_special_chars(self):
+        # regression: the re.sub result was discarded and the input returned unchanged
+        assert parse_utils.remove_special_chars('hello world') == 'hello world'
+        assert parse_utils.remove_special_chars('take <sword> #now!') == 'take sword now'
+        assert parse_utils.remove_special_chars("it's 100% done.") == "it's 100 done."
+
     def test_trim_response(self):
         response = ' {The Duchess takes a seat next to him.}'
 
