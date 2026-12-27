@@ -1,7 +1,7 @@
 import json
 from tale.llm.responses.FollowResponse import FollowResponse
 from tale.llm.responses.ActionResponse import ActionResponse
-from tale.llm.schemas import FollowSchema, ActionSchema
+from tale.llm.schemas import FollowSchema, ActionSchema, DialogueSchema
 
 
 class TestFollowResponse:
@@ -18,6 +18,22 @@ class TestFollowResponse:
         response = '{"response":"Yes, I will follow you.", "reason":"because"}'
         follow_response = FollowResponse(FollowSchema.model_validate(json.loads(response)))
         assert follow_response.follow == True
+
+
+class TestDialogueSchema:
+
+    def test_sentiment_enum(self):
+        for sentiment in ('friendly', 'neutral', 'wary', 'hostile'):
+            model = DialogueSchema.model_validate({'response': 'hi', 'sentiment': sentiment})
+            assert model.sentiment == sentiment
+
+    def test_sentiment_normalized(self):
+        model = DialogueSchema.model_validate({'response': 'hi', 'sentiment': 'Kind'})
+        assert model.sentiment == 'neutral'
+        model = DialogueSchema.model_validate({'response': 'hi', 'sentiment': ''})
+        assert model.sentiment is None
+        model = DialogueSchema.model_validate({'response': 'hi'})
+        assert model.sentiment is None
 
 
 class TestActionResponse:

@@ -73,10 +73,22 @@ class LocationSchema(BaseModel):
         return v
 
 
+SENTIMENTS = ('friendly', 'neutral', 'wary', 'hostile')
+Sentiment = Literal['friendly', 'neutral', 'wary', 'hostile']
+
+
 class DialogueSchema(BaseModel):
     response: str
-    sentiment: str = ""
+    sentiment: Optional[Sentiment] = None
     give: Optional[str] = None
+
+    @field_validator('sentiment', mode='before')
+    @classmethod
+    def _normalize_sentiment(cls, v):
+        if v is None or v == '':
+            return None
+        v = str(v).strip().lower()
+        return v if v in SENTIMENTS else 'neutral'
 
 
 class ActionSchema(BaseModel):

@@ -2,7 +2,7 @@ import random
 import re
 from tale.llm.action_executor import ActionExecutor
 from tale.llm.character_card import CharacterCard
-from tale.llm.event_memory import EventMemory
+from tale.llm.event_memory import EventMemory, PROMPT_EVENT_LIMIT
 from tale.llm.item_handling_result import ItemHandlingResult
 from tale.llm.npc_agent import NpcAgent
 from tale import lang, mud_context
@@ -142,9 +142,14 @@ class LivingNpc(Living):
             return
 
     def notify_action(self, parsed: ParseResult, actor: Living) -> None:
-        # store even our own events.
-        if actor is self or parsed.verb in self.verbs:
-            return  # avoid reacting to ourselves, or reacting to verbs we already have a handler for
+        if actor is self:
+            # remember our own actions so the NPC builds a self-history, but never
+            # react to them; own speech is already observed by do_say / the executor
+            if parsed.verb != 'say':
+                self.memory.observe(unpad_text(parsed.unparsed))
+            return
+        if parsed.verb in self.verbs:
+            return  # avoid reacting to verbs we already have a handler for
         greet = False
         targeted = False
         # case insensitive, but ignore message placeholders like {Actor}
@@ -190,7 +195,7 @@ class LivingNpc(Living):
             result = self.agent.request_follow(actor=actor,
                                                character_name=self.title,
                                                character_card=self.character_card,
-                                               event_history=self.memory.observed_events(),
+                                               event_history=self.memory.observed_events(amount=PROMPT_EVENT_LIMIT),
                                                location=self.location,
                                                asker_reason=parsed.args[0] if parsed.args else '') # type: FollowResponse
             if result:
@@ -219,7 +224,7 @@ class LivingNpc(Living):
         response = None
         for i in range(3):
             response, item, sentiment = self.agent.generate_dialogue(
-                conversation=self.memory.observed_events(),
+                conversation=self.memory.conversation_with(PROMPT_EVENT_LIMIT, self.title, actor.title if actor else ''),
                 character_card=self.character_card,
                 character_name=self.title,
                 target=actor.title,
@@ -252,7 +257,7 @@ class LivingNpc(Living):
                                             character_name=self.title,
                                             location=self.location,
                                             acting_character_name=actor.title if actor else '',
-                                            event_history=self.memory.observed_events(),
+                                            event_history=self.memory.observed_events(amount=PROMPT_EVENT_LIMIT),
                                             sentiment=self.memory.get_sentiment(actor.title) if actor else '')
         if action:
             self.memory.add_action(action)
@@ -314,7 +319,7 @@ class LivingNpc(Living):
                                                     character_name=self.title,
                                                     location=self.location,
                                                     last_action=previous_actions,
-                                                    event_history=self.memory.observed_events(),
+                                                    event_history=self.memory.observed_events(amount=PROMPT_EVENT_LIMIT),
                                                     sentiments=self.sentiments)
             if actions:
                 self.memory.plan(actions)
@@ -333,7 +338,7 @@ class LivingNpc(Living):
         actions = self.agent.free_form_action(character_card=self.character_card,
                                             character_name=self.title,
                                             location=self.location,
-                                            event_history=self.memory.observed_events()) # type: list
+                                            event_history=self.memory.observed_events(amount=PROMPT_EVENT_LIMIT)) # type: list
         if not actions:
             return None
 
