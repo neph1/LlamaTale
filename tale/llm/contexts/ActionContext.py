@@ -34,4 +34,6 @@ class ActionContext(BaseContext):
             examples.append(f'{{"goal":"", "thoughts":"I want to go there.", "action":"move", "target":"{random.choice(exits)}", "text":""}}')
         if len(characters) > 0:
             examples.append(f'{{"goal":"", "thoughts":"", "action":"say", "target":"{random.choice(characters)}", "text":""}}')
-        return f"Story context:{self.story_context}; Story type:{self.story_type}; Available actions: {actions}; Location: {self.location.name}, {self.location.description}; Available exits: {exits}; Self({self.character_name}): {self.character_card}; Present items: {items}; Present characters: {characters}; History:{self.event_history}; Example actions: {', '.join(examples)};"
+        # event history is intentionally not repeated here: ACTION_PROMPT already
+        # carries it in its "Continue the sequence of events" slot
+        return f"Story context:{self.story_context}; Story type:{self.story_type}; Available actions: {actions}; Location: {self.location.name}, {self.location.description}; Available exits: {exits}; Self({self.character_name}): {self.character_card}; Present items: {items}; Present characters: {characters}; Example actions: {', '.join(examples)};"
