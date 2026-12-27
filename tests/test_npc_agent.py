@@ -19,6 +19,22 @@ class TestEventMemory():
         assert memory.observed_events() == 'first event<break>second event'
         assert memory.observed_events(1) == 'second event'
 
+    def test_conversation_with_filters_by_name(self):
+        memory = EventMemory()
+        memory.observe('test says: "hello actor"')
+        memory.observe('unrelated narration')
+        memory.observe('actor says: "hi test"')
+        memory.observe('test waves')
+        thread = memory.conversation_with(10, 'test', 'actor')
+        assert thread == 'test says: "hello actor"<break>actor says: "hi test"<break>test waves'
+
+    def test_conversation_with_respects_amount(self):
+        memory = EventMemory()
+        for i in range(5):
+            memory.observe(f'test event {i}')
+        memory.observe('unrelated')
+        assert memory.conversation_with(2, 'test') == 'test event 3<break>test event 4'
+
     def test_observe_caps_events(self):
         memory = EventMemory(max_events=3)
         for i in range(5):

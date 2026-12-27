@@ -33,10 +33,10 @@ class TestDummyBackend(unittest.TestCase):
         self.assertEqual("canned", io_util.synchronous_request({}, prompt="x"))
 
     def test_structured_request_uses_valid_canned_json(self):
-        io_util = DummyIoUtil(responses=['{"response": "hello there", "sentiment": "happy"}'])
+        io_util = DummyIoUtil(responses=['{"response": "hello there", "sentiment": "wary"}'])
         model = io_util.structured_request({}, prompt="p", model=DialogueSchema)
         self.assertEqual("hello there", model.response)
-        self.assertEqual("happy", model.sentiment)
+        self.assertEqual("wary", model.sentiment)
 
     def test_structured_request_falls_back_to_schema_defaults(self):
         # a canned answer that is not valid JSON for the model still yields a valid model

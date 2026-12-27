@@ -84,6 +84,8 @@ class CharacterBuilding():
                 else:
                     characters[living.name] = f"{living.short_description} (dead)"
         items = [item.name for item in location.items if item.visible]
+        if isinstance(last_action, (list, tuple)):
+            last_action = '; '.join(str(action) for action in last_action)
         prompt = self.idle_action_prompt.format(
             last_action=last_action if last_action else f"{character_name} arrives in {location.name}",
             location=": ".join([location.title, location.short_description]),

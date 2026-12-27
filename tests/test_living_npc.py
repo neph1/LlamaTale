@@ -213,9 +213,9 @@ class TestLivingNpcActions():
     @responses.activate
     def test_do_say(self):
         responses.add(responses.POST, self.dummy_backend_config['URL'] + self.dummy_backend_config['ENDPOINT'],
-                  json={'results':[{'text':'{"response": "Hello there, how can I assist you today?", "sentiment":"kind"}'}]}, status=200)
+                  json={'results':[{'text':'{"response": "Hello there, how can I assist you today?", "sentiment":"friendly"}'}]}, status=200)
         self.npc.do_say(what_happened='something', actor=self.npc2)
-        assert(self.npc.sentiments['actor'] == 'kind')
+        assert(self.npc.sentiments['actor'] == 'friendly')
         assert(len(self.npc._observed_events) == 2)
         assert ["test : Hello there, how can I assist you today?\n\n"] == self.msg_trace_npc.messages
 
@@ -230,6 +230,17 @@ class TestLivingNpcActions():
         assert(action == 'sits down on a chair')
         assert(llm_cache.get_events(self.npc2._observed_events) == 'test : sits down on a chair\n\n')
         assert ["test : sits down on a chair\n\n"] == self.msg_trace_npc.messages
+
+    def test_notify_action_observes_own_actions(self):
+        # the npc remembers its own moves/attacks/etc, but does not react to them
+        self.npc.notify_action(ParseResult(verb='idle-action', unparsed='test waves hello'), self.npc)
+        assert llm_cache.get_events(self.npc._observed_events) == 'test waves hello'
+        assert self.npc.deferred_actions == set()
+
+    def test_notify_action_skips_own_say(self):
+        # own speech is already observed by do_say / the action executor
+        self.npc.notify_action(ParseResult(verb='say', unparsed='test says hi'), self.npc)
+        assert self.npc._observed_events == []
 
     def test_tell_action_deferred_unpads_avatar_tag(self):
         # regression: the avatar '<:>' splitter tag must be converted to a plain colon when

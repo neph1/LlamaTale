@@ -9,6 +9,11 @@ state and intentionally not persisted.
 
 import tale.llm.llm_cache as llm_cache
 
+# How many of the most recent observed events are fed into LLM prompts. The
+# full memory (up to max_events) silently overflows small backend context
+# windows, so prompts are always bounded to this amount.
+PROMPT_EVENT_LIMIT = 10
+
 
 class EventMemory:
 
@@ -35,6 +40,20 @@ class EventMemory:
         """Observed events joined into one string, optionally only the last `amount`."""
         hashes = self.events if amount is None else self.events[-amount:]
         return llm_cache.get_events(hashes)
+
+    def conversation_with(self, amount: int = PROMPT_EVENT_LIMIT, *names: str) -> str:
+        """The last `amount` observed events that mention any of `names`
+        (case-insensitive), joined into one string. Builds a per-actor
+        dialogue thread instead of feeding the whole event memory."""
+        names = [name.lower() for name in names if name]
+        filtered = []
+        for h in reversed(self.events):
+            if amount is not None and len(filtered) >= amount:
+                break
+            if not names or any(name in llm_cache.get_event(h).lower() for name in names):
+                filtered.append(h)
+        filtered.reverse()
+        return llm_cache.get_events(filtered)
 
     def add_action(self, action) -> None:
         """Record a performed action in the history (capped)."""

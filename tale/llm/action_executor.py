@@ -44,8 +44,6 @@ class ActionExecutor:
     def execute(self, action: ActionResponse) -> list:
         """Perform the action. Returns deferred narration strings."""
         deferred = []
-        if action.goal:
-            self.npc.goal = action.goal
         if self.npc.output_thoughts and action.thoughts:
             self.npc.tell_others(f'\n{self.npc.title} thinks: *<it><rev> ' + action.thoughts + '</> *', evoke=False)
         if action.text:
