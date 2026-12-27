@@ -32,7 +32,7 @@
                 {"type": "interact", "target": "Mrs. Corbin"}
             ],
             "on_start": [
-                {"effect": "set_goal", "npc": "Mrs. Corbin", "goal": "avoid all questions about the cellar"}
+                {"effect": "set_goal", "npc": "Mrs. Corbin", "goal": "She knows something is hidden in the cellar and must keep guests from discovering it. She prefers to redirect suspicious questions with warmth and humor rather than confrontation."}
             ]
         },
         {

@@ -66,9 +66,12 @@
                 "race": "human",
                 "type": "LivingNpc",
                 "title": "Mrs. Corbin",
-                "descr": "The landlady of the boarding house.",
+                "descr": "The landlady of the boarding house. A warm, round-faced woman in her sixties with silver hair and kind eyes that miss nothing.",
                 "short_descr": "The landlady",
-                "location": "Start room"
+                "location": "Start room",
+                "age": 63,
+                "occupation": "landlady",
+                "personality": "Warm, maternal, and genuinely hospitable. Loves feeding guests, hearing their travel stories, and gossiping about the other residents. Sharp-eyed and observant. Protective of her home and the private matters it contains. Deflects uncomfortable topics with humor and redirection rather than confrontation."
             },
             "thing": {
                 "name": "the thing in the cellar",
