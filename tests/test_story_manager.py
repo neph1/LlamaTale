@@ -232,6 +232,27 @@ class TestLocations():
         assert ok is False
         assert "name" in error
 
+    def test_add_location_with_npcs_exits_concealment(self):
+        # regression: the location template advertises npcs/exits/concealment
+        # but add_location silently ignored them.
+        mgr = StoryManager(make_story())
+        ok, error = mgr.add_location({
+            "name": "Cave", "descr": "A cave", "concealment": 3,
+            "npcs": [{"name": "goblin", "type": "Mob", "gender": "m", "level": 1}],
+            "exits": [{"direction": "east", "name": "Hall"}],
+        }, "TestZone")
+        assert ok is True, error
+        cave = mgr.story.get_location("TestZone", "Cave")
+        assert cave.concealment == 3
+        # the npc was placed and registered
+        assert [l["name"] for l in mgr.get_location_live("TestZone", "Cave")["livings"]] == ["goblin"]
+        assert mgr.story.world.get_npc("goblin") is not None
+        # the exit was bound and the missing target auto-created (set_exits semantics)
+        hall = mgr.story.get_location("TestZone", "Hall")
+        assert hall is not None
+        assert cave.exits["east"].target == hall
+        assert hall.exits["west"].target == cave
+
     def test_get_location(self):
         mgr = StoryManager(make_story())
         mgr.add_location({"name": "Room", "descr": "A room", "world_location": [1, 2, 3]}, "TestZone")

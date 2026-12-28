@@ -434,7 +434,11 @@ class StoryManager:
         """Add a location (given as a dict) to a zone.
 
         The dict needs at least a ``name`` and optionally ``descr``,
-        ``short_descr``, ``world_location`` (a 3-tuple) and ``items``.
+        ``short_descr``, ``world_location`` (a 3-tuple), ``indoors``,
+        ``concealment``, ``items``, ``npcs`` and ``exits``. ``npcs`` are built
+        like add_world_npc dicts and placed in the location; ``exits`` are bound
+        like set_exits (missing targets are created). These fields are advertised
+        by the location template and were previously silently ignored.
 
         By setting ``built`` to ``False`` in the dict, the location is 'open ended' and LlamaTale
         can generate new content and exits for it as a player enters. Consider doing this for
@@ -447,10 +451,22 @@ class StoryManager:
             loc, error = validate_location(location)
             if error:
                 return False, error
+            npcs = []
+            for npc_dict in location.get('npcs', []):
+                npc, npc_error = validate_npc(npc_dict, world_items=self._story.catalogue.get_items())
+                if npc_error:
+                    return False, npc_error
+                npcs.append(npc)
             if zone and self._zone(zone) is None:
                 return False, f"zone '{zone}' not found"
             if not self._story.add_location(loc, zone):
                 return False, f"location '{loc.name}' already exists"
+            for npc in npcs:
+                loc.insert(npc, None)
+                self._story.world.add_npc(npc)
+            if location.get('exits'):
+                zone_name = zone or next(iter(self._story._zones), '')
+                self.set_exits(zone_name, loc.name, location['exits'])
             self._subscribe_events()   # subscribe to the new location's wiretap
             return True, ""
 
