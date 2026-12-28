@@ -37,7 +37,11 @@ def parse_zone_locations(json_file: dict) -> Tuple[dict, dict, dict]:
         locations[name] = location
         zone1.add_location(location)
         for loc_exit in loc.get('exits', []):
-            temp_exits.setdefault(name,{})[loc_exit['name']] = loc_exit
+            # key by (target name, direction) so that multiple distinct exits
+            # from one location to the same target (different directions) all
+            # survive the load instead of overwriting each other
+            key = (loc_exit['name'], loc_exit.get('direction', ''))
+            temp_exits.setdefault(name, {})[key] = loc_exit
 
         if loc.get('items', None):
             for item in loc['items']:
@@ -58,11 +62,23 @@ def connect_zone_exits(locations: dict, temp_exits: dict) -> list:
         from_loc = locations.get(from_name)
         if from_loc is None:
             raise ValueError("exit source location '%s' not found" % from_name)
-        for to_name, exit_to in exits_dict.items():
+        for (to_name, _key_direction), exit_to in exits_dict.items():
             to_loc = locations.get(to_name)
             if to_loc is None:
                 raise ValueError("exit from '%s' targets unknown location '%s'" % (from_name, to_name))
-            exit_from = temp_exits.get(to_name, {}).get(from_name)
+            # find the reverse exit: prefer the one whose direction is the
+            # opposite of this exit's direction, then a directionless one,
+            # then any reverse exit to from_name (legacy saves may not mirror
+            # directions exactly)
+            reverse = temp_exits.get(to_name, {})
+            direction = exit_to.get('direction', '')
+            exit_from = None
+            if direction:
+                exit_from = reverse.get((from_name, opposite_direction(direction)))
+            if exit_from is None:
+                exit_from = reverse.get((from_name, ''))
+            if exit_from is None:
+                exit_from = next((e for (n, _d), e in reverse.items() if n == from_name), None)
             if exit_from is None:
                 raise ValueError("exit from '%s' to '%s' has no reverse exit" % (from_name, to_name))
             if [exit_from, exit_to] in parsed_exits or [exit_to, exit_from] in parsed_exits:
@@ -77,6 +93,13 @@ def connect_zone_exits(locations: dict, temp_exits: dict) -> list:
             if direction or return_direction:
                 directions.append(direction or opposite_direction(return_direction))
                 return_directions.append(opposite_direction(direction) or return_direction)
+            # multiple exits to the same target: the target-name alias is
+            # already bound on the source location, so name this exit by its
+            # direction only -- bind() would otherwise collide on the name
+            if direction and to_name.lower() in from_loc.exits:
+                directions = [direction]
+            if return_direction and from_name.lower() in to_loc.exits:
+                return_directions = [return_direction]
 
             if exit_to.get('type', '') == 'DungeonEntrance':
                 exit1 = DungeonEntrance(directions=directions,
