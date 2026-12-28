@@ -329,6 +329,20 @@ class TestCatalogue():
         assert "sword" not in [i["name"] for i in mgr.list_items()]
         assert "goblin" not in [c["name"] for c in mgr.list_creatures()]
 
+    def test_remove_with_nameless_entries(self):
+        # regression: remove_item/remove_creature did unconditional entry['name']
+        # access and raised KeyError when the catalogue contained entries
+        # without a 'name' key (e.g. raw race dicts).
+        mgr = StoryManager(make_story())
+        mgr.story._catalogue._items = [{"value": 3}, {"name": "sword"}]
+        mgr.story._catalogue._creatures = [{"body": "humanoid"}, {"name": "goblin"}]
+        assert mgr.remove_item("sword") is True
+        assert mgr.remove_item("potion") is False      # no crash on nameless entries
+        assert mgr.remove_creature("goblin") is True
+        assert mgr.remove_creature("orc") is False
+        assert mgr.add_creature({"name": "orc"}) is True   # add path also survives
+        assert mgr.add_item({"name": "potion"}) is True
+
 
 class TestWorldContents():
 

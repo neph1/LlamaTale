@@ -580,7 +580,7 @@ class StoryManager:
         with self._lock:
             items = self._story.catalogue._items
             for i, item in enumerate(items):
-                if item['name'] == name:
+                if item.get('name') == name:
                     del items[i]
                     return True
             return False
@@ -590,7 +590,7 @@ class StoryManager:
         with self._lock:
             creatures = self._story.catalogue._creatures
             for i, creature in enumerate(creatures):
-                if creature['name'] == name:
+                if creature.get('name') == name:
                     del creatures[i]
                     return True
             return False
