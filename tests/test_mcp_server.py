@@ -316,6 +316,31 @@ class TestLocationTools():
         assert error == ""
         assert mgr.story.get_location("TestZone", "Room") is not None
 
+    def test_add_location_indoors(self):
+        # regression: the documented "indoors" field was silently ignored
+        mgr = make_manager()
+        mcp = create_server(mgr)
+        success, error = tool_result(mcp, "add_location", {
+            "location": {"name": "Tavern", "descr": "A tavern", "indoors": True},
+            "zone": "TestZone",
+        })
+        assert success is True, error
+        assert mgr.story.get_location("TestZone", "Tavern").indoors is True
+        # the string form is accepted too
+        success, error = tool_result(mcp, "add_location", {
+            "location": {"name": "Cave", "descr": "A cave", "indoors": "false"},
+            "zone": "TestZone",
+        })
+        assert success is True, error
+        assert mgr.story.get_location("TestZone", "Cave").indoors is False
+        # invalid values are rejected with a clear error
+        success, error = tool_result(mcp, "add_location", {
+            "location": {"name": "Shed", "descr": "A shed", "indoors": "yes"},
+            "zone": "TestZone",
+        })
+        assert success is False
+        assert "indoors" in error
+
     def test_get_location(self):
         mgr = make_manager()
         mcp = create_server(mgr)
@@ -706,6 +731,14 @@ class TestValidationFeedback():
         success, error = tool_result(mcp, "add_zone", {"zone": {"description": "no name"}})
         assert success is False
         assert "name" in error
+
+    def test_add_zone_missing_description(self):
+        # the tool docstring declares description required; validation must
+        # enforce it instead of silently building a zone without one
+        mcp = create_server(make_manager())
+        success, error = tool_result(mcp, "add_zone", {"zone": {"name": "Z2"}})
+        assert success is False
+        assert "description" in error
 
     def test_add_zone_duplicate(self):
         mcp = create_server(make_manager())

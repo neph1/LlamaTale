@@ -14,7 +14,7 @@ from tale.errors import SecurityViolation
 from tale.llm.dynamic_story import DynamicStory
 from tale.llm.LivingNpc import LivingNpc
 from tale.llm.responses.LocationResponse import LocationResponse
-from tale.story import StoryConfig
+from tale.story import StoryConfig, GameMode, MoneyType, TickMethod
 from tale.story_context import StoryContext
 from tale.story_manager import StoryManager, register, current, get
 from tale.zone import Zone
@@ -79,6 +79,29 @@ class TestConfig():
         mgr.set_config(supported_modes=["if", "mud"])
         modes = mgr.story.config.supported_modes
         assert {"IF", "MUD"} == {m.name for m in modes}
+
+    def test_set_config_enum_fields_accept_member_names(self):
+        mgr = StoryManager(make_story())
+        mgr.set_config(money_type="FANTASY", server_tick_method="TIMER", server_mode="MUD")
+        config = mgr.story.config
+        assert config.money_type is MoneyType.FANTASY
+        assert config.server_tick_method is TickMethod.TIMER
+        assert config.server_mode is GameMode.MUD
+        # get_config must keep working: no plain string poisoned the enum field
+        assert mgr.get_config()["money_type"] == "FANTASY"
+
+    def test_set_config_enum_fields_accept_values_case_insensitive(self):
+        mgr = StoryManager(make_story())
+        mgr.set_config(money_type="fantasy", server_tick_method="command")
+        assert mgr.story.config.money_type is MoneyType.FANTASY
+        assert mgr.story.config.server_tick_method is TickMethod.COMMAND
+
+    def test_set_config_invalid_enum_value_raises_without_poisoning(self):
+        mgr = StoryManager(make_story())
+        with pytest.raises(ValueError):
+            mgr.set_config(money_type="bogus")
+        assert mgr.story.config.money_type is MoneyType.NOTHING
+        assert mgr.get_config()["money_type"] == "NOTHING"
 
 
 class TestCombatConfig():
@@ -462,6 +485,58 @@ class TestPersistence():
         for path in ('/', '/etc', '/usr/local/saves'):
             with pytest.raises(SecurityViolation):
                 mgr.save(path)
+
+    def test_save_load_roundtrip_keeps_npc_in_location(self):
+        # regression: save_locations capitalizes location names while the
+        # npc's saved 'location' keeps its original case; the load-time
+        # placement lookup must be case-insensitive or the npc ends up in
+        # Limbo instead of its saved location.
+        mgr = StoryManager(make_story())
+        mgr.add_location({"name": "The Salted Eel", "descr": "a tavern"}, "TestZone")
+        mgr.add_creature({"name": "rat", "type": "Mob", "level": 1})
+        assert mgr.spawn_npc("rat", "TestZone", "The Salted Eel")
+        target = tempfile.mkdtemp(prefix='llamatale_mgr_save_')
+        try:
+            mgr.save(target)
+            mgr.load(target)
+            npc = mgr.get_npc("rat")
+            assert npc, "npc must survive the round-trip"
+            assert npc["location"]["name"].lower() == "the salted eel"
+            livings = mgr.get_location_live("TestZone", "The Salted Eel")["livings"]
+            assert [l["name"].lower() for l in livings] == ["rat"]
+        finally:
+            shutil.rmtree(target, ignore_errors=True)
+
+    def test_save_load_roundtrip_preserves_traps(self):
+        # regression: traps live in story_data["trap"] and save_locations didn't
+        # serialize them, so room/exit/item traps were lost on load.
+        mgr = StoryManager(make_story())
+        mgr.add_location({"name": "Cave", "descr": "a cave"}, "TestZone")
+        mgr.add_location({"name": "Hall", "descr": "a hall"}, "TestZone")
+        assert mgr.set_exits("TestZone", "Cave", [{"direction": "east", "name": "Hall"}])
+        mgr.add_item({"name": "chest", "type": "Container"})
+        assert mgr.spawn_item("chest", "TestZone", "Cave")
+        ok, err = mgr.add_trap("TestZone", "Cave", "room",
+                               {"level": 3, "trigger": "ENTER", "effect": "ALARM"})
+        assert ok, err
+        ok, err = mgr.add_trap("TestZone", "Cave", "east",
+                               {"level": 2, "trigger": "TOUCH", "effect": "DAMAGE"})
+        assert ok, err
+        ok, err = mgr.add_trap("TestZone", "Cave", "chest",
+                               {"level": 4, "trigger": "OPEN", "effect": "DAMAGE"})
+        assert ok, err
+        target = tempfile.mkdtemp(prefix='llamatale_mgr_save_')
+        try:
+            mgr.save(target)
+            mgr.load(target)
+            room_trap = mgr.get_trap("TestZone", "Cave", "room")
+            assert room_trap.get("trigger") == "ENTER" and room_trap.get("effect") == "ALARM"
+            exit_trap = mgr.get_trap("TestZone", "Cave", "east")
+            assert exit_trap.get("trigger") == "TOUCH", exit_trap
+            item_trap = mgr.get_trap("TestZone", "Cave", "chest")
+            assert item_trap.get("trigger") == "OPEN", item_trap
+        finally:
+            shutil.rmtree(target, ignore_errors=True)
 
 
 class TestLlmGeneration():
@@ -1106,6 +1181,17 @@ class TestLiveMutations():
         mgr = self._seed()
         ok, err = mgr.move_npc("goblin", "TestZone", "Nope")
         assert ok is False and "not found" in err
+
+    def test_move_npc_without_driver_config(self):
+        # regression: in a driver-less process (the in-process MCP test app)
+        # mud_context.config is None, and moving an npc into a location with
+        # exits crashed in Location.look() on config.show_exits_in_look.
+        mud_context.config = None
+        mud_context.driver = None
+        mgr = self._seed()
+        ok, err = mgr.move_npc("goblin", "TestZone", "Hall")
+        assert ok is True and err == ""
+        assert mgr.story.world.get_npc("goblin").location.name == "Hall"
 
     def test_npc_say(self):
         mgr = self._seed()

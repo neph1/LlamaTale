@@ -12,6 +12,7 @@ server depends on.
 'Tale' mud driver, mudlib and interactive fiction framework
 """
 
+import enum
 import os
 import random
 import threading
@@ -105,6 +106,19 @@ def _read_template(filename: str) -> str:
             return f.read()
     except FileNotFoundError:
         return ""
+
+
+def _coerce_enum_field(field: str, value: str, enum_type) -> enum.Enum:
+    """Coerce a string to the enum type of a config field. Accepts the member
+    name or value, case-insensitive, so JSON/MCP clients can set enum-typed
+    fields (``money_type``, ``server_tick_method``, ``server_mode``) without
+    poisoning the config with a plain string. Raises ValueError for unknown
+    values."""
+    for member in enum_type:
+        if value.upper() == member.name or value.lower() == str(member.value).lower():
+            return member
+    raise ValueError("invalid value %r for config field %r (expected one of: %s)"
+                     % (value, field, ", ".join(m.name for m in enum_type)))
 
 
 class StoryManager:
@@ -277,7 +291,9 @@ class StoryManager:
 
     def set_config(self, **fields) -> None:
         """Set the given config fields. ``supported_modes`` accepts a list of
-        mode names; ``context`` accepts a base-story string. When
+        mode names; ``context`` accepts a base-story string. Enum-typed fields
+        (``money_type``, ``server_tick_method``, ``server_mode``) accept the
+        member name or value as a string, case-insensitive. When
         ``combat_type`` is given without ``lethal``, lethality defaults to the
         tone's ``lethal_by_default`` (True for free text), matching
         :func:`tale.parse_utils.load_story_config`."""
@@ -293,6 +309,9 @@ class StoryManager:
             lethal = fields.pop("lethal", None)
             for key, value in fields.items():
                 if hasattr(config, key):
+                    current = getattr(config, key)
+                    if isinstance(current, enum.Enum) and isinstance(value, str):
+                        value = _coerce_enum_field(key, value, type(current))
                     setattr(config, key, value)
             if combat_type is not None:
                 ok, error = self._apply_combat_type(combat_type, lethal)
