@@ -21,9 +21,14 @@ from mcp.server.fastmcp import FastMCP
 from tale import story_manager
 from tale.story_manager import StoryManager
 
-__all__ = ["create_server", "start_server", "DEFAULT_MCP_PORT"]
+__all__ = ["create_server", "start_server", "DEFAULT_MCP_PORT", "MCP_PATH"]
 
 DEFAULT_MCP_PORT = 8765
+
+# URL path of the streamable-HTTP endpoint; clients must connect here
+# (e.g. http://127.0.0.1:8765/llamatale-mcp). Kept as a constant so clients
+# (tests, tools) can reference it instead of hardcoding a drifting string.
+MCP_PATH = "/llamatale-mcp"
 
 
 def _json(value) -> str:
@@ -58,7 +63,7 @@ def create_server(manager: StoryManager, port: int = DEFAULT_MCP_PORT) -> FastMC
         ),
         host="127.0.0.1",
         stateless_http=True, 
-        streamable_http_path='/llamatale-mcp',
+        streamable_http_path=MCP_PATH,
         port=port,
     )
 
