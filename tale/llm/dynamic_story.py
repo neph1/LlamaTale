@@ -381,16 +381,20 @@ class Catalogue():
         self._creatures =[] # type: list[dict]
 
     def add_item(self, item: dict) -> bool:
-        for world_item in self._items:
-            if item['name'] == world_item['name']:
-                return False
+        name = item.get('name')
+        if name is not None:
+            for world_item in self._items:
+                if world_item.get('name') == name:
+                    return False
         self._items.append(item)
         return True
-    
+
     def add_creature(self, creature: dict) -> bool:
-        for world_creature in self._creatures:
-            if creature['name'] == world_creature['name']:
-                return False
+        name = creature.get('name')
+        if name is not None:
+            for world_creature in self._creatures:
+                if world_creature.get('name') == name:
+                    return False
         self._creatures.append(creature)
         return True
     
@@ -402,12 +406,12 @@ class Catalogue():
     
     def get_item(self, name: str) -> dict:
         for item in self._items:
-            if item['name'] == name:
+            if item.get('name') == name:
                 return item
             
     def get_creature(self, name: str) -> dict:
         for creature in self._creatures:
-            if creature['name'] == name:
+            if creature.get('name') == name:
                 return creature
     
     def to_json(self) -> dict:

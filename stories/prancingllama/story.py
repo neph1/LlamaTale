@@ -76,7 +76,7 @@ class Story(DynamicStory):
             import tale.races as races
 
         race_names = ["human", "giant rat", "bat", "balrog", "dwarf", "elf", "gnome", "halfling", "hobbit", "kobold", "orc", "troll", "vampire", "werewolf", "zombie"]
-        self._catalogue._creatures = [dict(races._races.get(name, {"name": name})) for name in race_names]
+        self._catalogue._creatures = [dict(races._races.get(name, {}), name=name) for name in race_names]
 
         wolly_gloves = Wearable(name='woolly gloves', short_descr='a pair of woolly gloves', descr='A pair of thick woolly gloves, perfect for keeping your hands warm in icy conditions.', wear_location=WearLocation.HANDS, weight=0.5, value=15 )
         ice_pick = Weapon(name='ice pick', short_descr='an ice pick', descr='A sturdy ice pick, useful for climbing icy surfaces or as a makeshift weapon.', wc=WeaponType.ONE_HANDED, base_damage=3, weight=1.5, value=25 )
