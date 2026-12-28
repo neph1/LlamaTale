@@ -133,15 +133,44 @@ def _init_wearable(item: dict):
                     wear_location=wear_location,
                     value=item.get('value', 1))
 
+def _get_case_insensitive(mapping: dict, name: str):
+    """Return ``mapping[name]`` matched case-insensitively, or None."""
+    lowered = name.lower()
+    for key, value in mapping.items():
+        if isinstance(key, str) and key.lower() == lowered:
+            return value
+    return None
+
+
+def _find_location(locations: dict, name: str):
+    """Look up a location by name in ``locations``: exact match first, then
+    case-insensitive. ``name`` may be 'zone.location', in which case
+    ``locations`` maps zone names to zones. The case-insensitive fallback is
+    needed because serialized location names can differ in case from the live
+    names (save_locations capitalizes them), so npcs/items would otherwise not
+    be placed into their saved location after a load."""
+    parts = name.split('.')
+    if len(parts) == 2:
+        zone = locations.get(parts[0])
+        if zone is None:
+            zone = _get_case_insensitive(locations, parts[0])
+        if zone is None or not hasattr(zone, 'get_location'):
+            return None
+        loc = zone.get_location(parts[1])
+        if loc is None:
+            loc = _get_case_insensitive(zone.locations, parts[1])
+        return loc
+    loc = locations.get(name)
+    if loc is None:
+        loc = _get_case_insensitive(locations, name)
+    return loc
+
+
 def _insert(new_item: Item, locations, location: str):
-    location_parts = location.split('.')
-    if len(location_parts) == 2:
-        zone = locations.get(location_parts[0])
-        loc = zone.get_location(location_parts[1])
-    else:
-        loc = locations.get(location)
+    loc = _find_location(locations, location)
     if loc:
         loc.insert(new_item, None)
-    
+
+
 def set_note(note: Note, item: dict):
     note.text = item.get('text', '')

@@ -486,6 +486,27 @@ class TestPersistence():
             with pytest.raises(SecurityViolation):
                 mgr.save(path)
 
+    def test_save_load_roundtrip_keeps_npc_in_location(self):
+        # regression: save_locations capitalizes location names while the
+        # npc's saved 'location' keeps its original case; the load-time
+        # placement lookup must be case-insensitive or the npc ends up in
+        # Limbo instead of its saved location.
+        mgr = StoryManager(make_story())
+        mgr.add_location({"name": "The Salted Eel", "descr": "a tavern"}, "TestZone")
+        mgr.add_creature({"name": "rat", "type": "Mob", "level": 1})
+        assert mgr.spawn_npc("rat", "TestZone", "The Salted Eel")
+        target = tempfile.mkdtemp(prefix='llamatale_mgr_save_')
+        try:
+            mgr.save(target)
+            mgr.load(target)
+            npc = mgr.get_npc("rat")
+            assert npc, "npc must survive the round-trip"
+            assert npc["location"]["name"].lower() == "the salted eel"
+            livings = mgr.get_location_live("TestZone", "The Salted Eel")["livings"]
+            assert [l["name"].lower() for l in livings] == ["rat"]
+        finally:
+            shutil.rmtree(target, ignore_errors=True)
+
 
 class TestLlmGeneration():
     """Tests for the optional LLM-backed generation methods, using a fake llm_util."""

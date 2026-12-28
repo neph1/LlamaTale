@@ -8,7 +8,7 @@ from tale.equip_npcs import equip_npc
 from tale.item_spawner import ItemSpawner
 from tale.items import generic
 from tale.llm.LivingNpc import LivingNpc
-from tale.load_items import load_item
+from tale.load_items import load_item, _insert
 from tale.skills.magic import MagicType
 from tale.npc_defs import StationaryMob, StationaryNpc, Trader
 from tale.races import BodyType, UnarmedAttack
@@ -247,16 +247,6 @@ def save_story_config(config: StoryConfig) -> dict:
     json_file['random_events'] = config.random_events
     return json_file
 
-
-def _insert(new_item: Item, locations, location: str):
-    location_parts = location.split('.')
-    if len(location_parts) == 2:
-        zone = locations.get(location_parts[0])
-        loc = zone.get_location(location_parts[1])
-    else:
-        loc = locations.get(location)
-    if loc:
-        loc.insert(new_item, None)
 
 def remove_special_chars(message: str):
     return re.sub('[^A-Za-z0-9 .,_\'\"]+', '', message)
