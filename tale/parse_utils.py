@@ -609,6 +609,12 @@ def save_items(items: List[Item]) -> list[dict]:
         
         if item_type == 'Food' or item_type == 'Drink':
             json_item['poisoned'] = item.poisoned
+        # traps live in story_data under the "trap" key (tale/traps.py TRAP_KEY);
+        # serialize the block so they survive a save/load round-trip.
+        # (TrapItem.to_dict already includes it.)
+        trap = item.story_data.get('trap')
+        if trap and 'trap' not in json_item:
+            json_item['trap'] = trap
         json_items.append(json_item)
     return json_items
 
@@ -623,6 +629,9 @@ def save_locations(locations: List[Location]) -> dict:
         json_location['world_location'] = location.world_location.as_tuple()
         json_location['built'] = location.built
         json_location['concealment'] = location.concealment
+        trap = location.story_data.get('trap')
+        if trap:
+            json_location['trap'] = trap
         exits = []
         for exit in location.exits.values():
             json_exit = {}
@@ -630,6 +639,9 @@ def save_locations(locations: List[Location]) -> dict:
             json_exit['short_descr'] = exit.short_description
             json_exit['long_descr'] = exit.description
             json_exit['direction'] = next(iter(exit.aliases)) if exit.aliases else '' # not pretty, but works
+            trap = exit.story_data.get('trap')
+            if trap:
+                json_exit['trap'] = trap
             exits.append(json_exit)
         json_location['exits'] = list({exit['name']: exit for exit in exits}.values())
         json_location['items'] = save_items(location.items)

@@ -507,6 +507,37 @@ class TestPersistence():
         finally:
             shutil.rmtree(target, ignore_errors=True)
 
+    def test_save_load_roundtrip_preserves_traps(self):
+        # regression: traps live in story_data["trap"] and save_locations didn't
+        # serialize them, so room/exit/item traps were lost on load.
+        mgr = StoryManager(make_story())
+        mgr.add_location({"name": "Cave", "descr": "a cave"}, "TestZone")
+        mgr.add_location({"name": "Hall", "descr": "a hall"}, "TestZone")
+        assert mgr.set_exits("TestZone", "Cave", [{"direction": "east", "name": "Hall"}])
+        mgr.add_item({"name": "chest", "type": "Container"})
+        assert mgr.spawn_item("chest", "TestZone", "Cave")
+        ok, err = mgr.add_trap("TestZone", "Cave", "room",
+                               {"level": 3, "trigger": "ENTER", "effect": "ALARM"})
+        assert ok, err
+        ok, err = mgr.add_trap("TestZone", "Cave", "east",
+                               {"level": 2, "trigger": "TOUCH", "effect": "DAMAGE"})
+        assert ok, err
+        ok, err = mgr.add_trap("TestZone", "Cave", "chest",
+                               {"level": 4, "trigger": "OPEN", "effect": "DAMAGE"})
+        assert ok, err
+        target = tempfile.mkdtemp(prefix='llamatale_mgr_save_')
+        try:
+            mgr.save(target)
+            mgr.load(target)
+            room_trap = mgr.get_trap("TestZone", "Cave", "room")
+            assert room_trap.get("trigger") == "ENTER" and room_trap.get("effect") == "ALARM"
+            exit_trap = mgr.get_trap("TestZone", "Cave", "east")
+            assert exit_trap.get("trigger") == "TOUCH", exit_trap
+            item_trap = mgr.get_trap("TestZone", "Cave", "chest")
+            assert item_trap.get("trigger") == "OPEN", item_trap
+        finally:
+            shutil.rmtree(target, ignore_errors=True)
+
 
 class TestLlmGeneration():
     """Tests for the optional LLM-backed generation methods, using a fake llm_util."""
