@@ -14,7 +14,7 @@ from tale.errors import SecurityViolation
 from tale.llm.dynamic_story import DynamicStory
 from tale.llm.LivingNpc import LivingNpc
 from tale.llm.responses.LocationResponse import LocationResponse
-from tale.story import StoryConfig
+from tale.story import StoryConfig, GameMode, MoneyType, TickMethod
 from tale.story_context import StoryContext
 from tale.story_manager import StoryManager, register, current, get
 from tale.zone import Zone
@@ -79,6 +79,29 @@ class TestConfig():
         mgr.set_config(supported_modes=["if", "mud"])
         modes = mgr.story.config.supported_modes
         assert {"IF", "MUD"} == {m.name for m in modes}
+
+    def test_set_config_enum_fields_accept_member_names(self):
+        mgr = StoryManager(make_story())
+        mgr.set_config(money_type="FANTASY", server_tick_method="TIMER", server_mode="MUD")
+        config = mgr.story.config
+        assert config.money_type is MoneyType.FANTASY
+        assert config.server_tick_method is TickMethod.TIMER
+        assert config.server_mode is GameMode.MUD
+        # get_config must keep working: no plain string poisoned the enum field
+        assert mgr.get_config()["money_type"] == "FANTASY"
+
+    def test_set_config_enum_fields_accept_values_case_insensitive(self):
+        mgr = StoryManager(make_story())
+        mgr.set_config(money_type="fantasy", server_tick_method="command")
+        assert mgr.story.config.money_type is MoneyType.FANTASY
+        assert mgr.story.config.server_tick_method is TickMethod.COMMAND
+
+    def test_set_config_invalid_enum_value_raises_without_poisoning(self):
+        mgr = StoryManager(make_story())
+        with pytest.raises(ValueError):
+            mgr.set_config(money_type="bogus")
+        assert mgr.story.config.money_type is MoneyType.NOTHING
+        assert mgr.get_config()["money_type"] == "NOTHING"
 
 
 class TestCombatConfig():
