@@ -13,13 +13,18 @@ from tale.player import PlayerConnection
 
 class AbstractIoAdapter(ABC):
 
-    def __init__(self, url: str, stream_endpoint: str, user_start_prompt: str = '', user_end_prompt: str = '', system_start_prompt: str = '', prompt_end: str = ''):
+    # Whether the backend honors response_format: json_schema. Backends that
+    # don't (e.g. kobold_cpp's /api/v1/generate) need the schema in the prompt.
+    supports_json_schema = True
+
+    def __init__(self, url: str, stream_endpoint: str, user_start_prompt: str = '', user_end_prompt: str = '', system_start_prompt: str = '', prompt_end: str = '', pre_prompt: str = ''):
         self.url = url
         self.stream_endpoint = stream_endpoint
         self.system_start_prompt = system_start_prompt
         self.user_start_prompt = user_start_prompt
         self.user_end_prompt = user_end_prompt
         self.prompt_end = prompt_end
+        self.pre_prompt = pre_prompt
 
     @abstractmethod
     def stream_request(self, headers: dict, request_body: dict, io = None, wait: bool = False) -> str:
@@ -39,8 +44,12 @@ class AbstractIoAdapter(ABC):
 
 class KoboldCppAdapter(AbstractIoAdapter):
 
-    def __init__(self, url: str, stream_endpoint: str, data_endpoint: str, user_start_prompt: str, user_end_prompt: str, system_start_prompt: str = '', prompt_end: str = ''):
-        super().__init__(url, stream_endpoint, user_start_prompt, user_end_prompt)
+    # /api/v1/generate ignores response_format, so structured requests must
+    # carry the JSON schema in the prompt text instead.
+    supports_json_schema = False
+
+    def __init__(self, url: str, stream_endpoint: str, data_endpoint: str, user_start_prompt: str, user_end_prompt: str, system_start_prompt: str = '', prompt_end: str = '', pre_prompt: str = ''):
+        super().__init__(url, stream_endpoint, user_start_prompt, user_end_prompt, system_start_prompt, prompt_end, pre_prompt)
         self.data_endpoint = data_endpoint
         self.place_context_in_memory = False
 
@@ -64,23 +73,29 @@ class KoboldCppAdapter(AbstractIoAdapter):
                 else:
                     print("Error occurred:", response.status)
 
-    def _do_process_result(self, url, io: PlayerConnection, wait: bool = False) -> str:
-        """ Process the result from the stream endpoint """
-        tries = 0
-        old_text = ''
-        while tries < 4:
-            time.sleep(0.25)
-            data = requests.post(url)
-            
-            text = json.loads(data.text)['results'][0]['text']
+    def _do_process_result(self, url, io: PlayerConnection, wait: bool = False, timeout: float = 60.0) -> str:
+        """ Poll the check endpoint until generation stops growing (or timeout).
 
-            if len(text) == len(old_text):
-                tries += 1
-                continue
-            if not wait:
-                new_text = text[len(old_text):]
-                io.output_no_newline(new_text, new_paragraph=False)
-            old_text = text
+        Generations longer than ~1s used to be truncated after 4 fixed tries;
+        now we poll until the text is stable for ~1s, up to `timeout` seconds.
+        """
+        old_text = ''
+        stable_polls = 0
+        elapsed = 0.0
+        while elapsed < timeout:
+            time.sleep(0.25)
+            elapsed += 0.25
+            data = requests.post(url)
+            text = json.loads(data.text)['results'][0]['text']
+            if text == old_text:
+                stable_polls += 1
+                if stable_polls >= 4:
+                    break
+            else:
+                stable_polls = 0
+                if not wait:
+                    io.output_no_newline(text[len(old_text):], new_paragraph=False)
+                old_text = text
         return old_text
     
     def parse_result(self, result: str) -> str:
@@ -111,6 +126,7 @@ class LlamaCppAdapter(AbstractIoAdapter):
         """ Send request to stream endpoint async to not block the main thread"""
         request_body['stream'] = True
         text = ''
+        buffer = ''
         async with aiohttp.ClientSession() as session:
             session.headers.update(headers)
             async with session.post(url, data=json.dumps(request_body)) as response:
@@ -118,25 +134,31 @@ class LlamaCppAdapter(AbstractIoAdapter):
                     print("Error occurred:", response.status)
                     return False
                 async for chunk in response.content.iter_any():
-                    decoded = chunk.decode('utf-8')
-                    lines = decoded.split('\n')
+                    # buffer across chunk boundaries: a JSON line may span chunks
+                    buffer += chunk.decode('utf-8')
+                    lines = buffer.split('\n')
+                    buffer = lines.pop()  # last element may be a partial line
                     for line in lines:
-                        # Ignore empty lines
-                        if not line.strip():
-                            continue
-                        key, value = line.split(':', 1)
-                        key = key.strip()
-                        value = value.strip()
-                        if key == 'data':
-                            data = json.loads(value)
-                            choice = data['choices'][0]['delta']
-                            content = choice.get('content', None)
-                            
-                            if content:
-                                io.output_no_newline(content, new_paragraph=False)
-                                text += content
-                    while len(lines) == 0:
-                        await asyncio.sleep(0.15)
+                        text = self._process_stream_line(line, io, text)
+                # flush a final line that had no trailing newline
+                if buffer.strip():
+                    text = self._process_stream_line(buffer, io, text)
+        return text
+
+    def _process_stream_line(self, line: str, io: PlayerConnection, text: str) -> str:
+        """ Handle one SSE line; returns the accumulated text."""
+        if not line.strip():
+            return text
+        key, value = line.split(':', 1)
+        key = key.strip()
+        value = value.strip()
+        if key == 'data':
+            data = json.loads(value)
+            choice = data['choices'][0]['delta']
+            content = choice.get('content', None)
+            if content:
+                io.output_no_newline(content, new_paragraph=False)
+                text += content
         return text
             
     def parse_result(self, result: str) -> str:
@@ -161,14 +183,16 @@ class LlamaCppAdapter(AbstractIoAdapter):
         return content
    
     def set_prompt(self, request_body: dict, prompt: str, context: str = '') -> dict:
-        if self.system_start_prompt:
-            prompt = self.system_start_prompt + prompt
-        prompt = prompt.replace('[USER_START]', self.user_start_prompt)
-        prompt = prompt + self.user_end_prompt
+        # OpenAI-compatible chat API: PRE_PROMPT and the story context go in the
+        # system message, the instruction in the user message. The legacy
+        # [USER_START] markers are not defined in llm_config.yaml, so they are
+        # stripped rather than replaced.
+        if self.pre_prompt and prompt.startswith(self.pre_prompt):
+            prompt = prompt[len(self.pre_prompt):]
+        system_content = self.system_start_prompt + self.pre_prompt
         if context:
-            prompt = prompt.replace('<context>{context}</context>', f'<context>{context}</context>')
-            #request_body['messages'][0]['content'] = f'<context>{context}</context>'
-        if self.prompt_end:
-            prompt = prompt + self.prompt_end
+            system_content += f'\n<context>{context}</context>'
+        request_body['messages'][0]['content'] = system_content
+        prompt = prompt.replace('[USER_START]', '')
         request_body['messages'][1]['content'] = prompt
         return request_body

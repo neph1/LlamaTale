@@ -69,8 +69,57 @@ class TestLlmIo():
 
         io_util = IoUtil(config=config_file, backend_config=backend_config)
         result = io_util.io_adapter.set_prompt(request_body=request_body, prompt=prompt, context='context')
-        assert('<context>context</context>' in result['messages'][1]['content'])
-        assert(result['messages'][0]['content'] != '<context>context</context>')
+        # story context goes in the system message, the instruction in the user message
+        assert('<context>context</context>' in result['messages'][0]['content'])
+        assert('<context>context</context>' not in result['messages'][1]['content'])
+        assert('[USER_START]' not in result['messages'][1]['content'])
+
+    def test_set_prompt_llama_cpp_moves_pre_prompt_to_system(self):
+        config_file = self._load_config()
+        config_file['BACKEND'] = 'llama_cpp'
+        backend_config = self._load_backend_config('llama_cpp')
+        pre_prompt = config_file['PRE_PROMPT']
+        prompt = pre_prompt + 'Do the thing.'
+        request_body = json.loads(backend_config['DEFAULT_BODY'])
+
+        io_util = IoUtil(config=config_file, backend_config=backend_config)
+        result = io_util.io_adapter.set_prompt(request_body=request_body, prompt=prompt, context='ctx')
+        assert pre_prompt in result['messages'][0]['content']
+        assert result['messages'][1]['content'] == 'Do the thing.'
+
+    def test_kobold_cpp_does_not_support_json_schema(self):
+        config_file = self._load_config()
+        config_file['BACKEND'] = 'kobold_cpp'
+        backend_config = self._load_backend_config('kobold_cpp')
+        io_util = IoUtil(config=config_file, backend_config=backend_config)
+        assert io_util.io_adapter.supports_json_schema == False
+
+    def test_structured_request_embeds_schema_in_prompt_without_support(self):
+        config_file = self._load_config()
+        config_file['BACKEND'] = 'kobold_cpp'
+        backend_config = self._load_backend_config('kobold_cpp')
+        backend_config['STREAM'] = False
+        io_util = IoUtil(config=config_file, backend_config=backend_config)
+        seen = {}
+
+        def fake_post(url, headers=None, data=None):
+            seen['body'] = json.loads(data)
+            class Resp:
+                status_code = 200
+                text = json.dumps({'results': [{'text': json.dumps({'response': 'yes', 'reason': 'r'})}]})
+            return Resp()
+
+        import tale.llm.llm_io as llm_io_module
+        original = llm_io_module.requests.post
+        llm_io_module.requests.post = fake_post
+        try:
+            request_body = json.loads(backend_config['DEFAULT_BODY'])
+            model = io_util.structured_request(request_body, prompt='base prompt', model=FollowSchema)
+        finally:
+            llm_io_module.requests.post = original
+        assert model.response == 'yes'
+        assert 'response_format' not in seen['body']
+        assert 'matching this schema' in seen['body']['prompt'].lower()
 
 
     def test_password_in_header(self):
@@ -132,7 +181,8 @@ class TestLlmIo():
         model = io_util.structured_request(request_body=request_body, prompt='test', model=FollowSchema, context='')
         assert model.response == 'no'
         assert model.reason == 'not interested'
-        assert 'response_format' in request_body
+        # kobold_cpp ignores response_format, so the schema goes into the prompt
+        assert 'response_format' not in request_body
 
     @responses.activate
     def test_structured_request_multi_part_content(self):
@@ -314,6 +364,42 @@ class TestLlmIo():
                                  body="{'results':[{'text':'stream test'}]}")
             result = io_util.stream_request(request_body=json.loads(backend_config['DEFAULT_BODY']), prompt='test evoke', context='', io = IoAdapterBase(conn))
             assert(result == 'stream test')
+
+    def test_kobold_process_result_waits_for_stable_text(self):
+        # regression: used to stop after 4 tries (~1s), truncating longer generations
+        import tale.llm.io_adapters as adapters
+        config = {'BACKEND': 'kobold_cpp', 'USER_START': '', 'USER_END': ''}
+        with open(os.path.realpath(os.path.join(os.path.dirname(__file__), "../backend_kobold_cpp.yaml")), "r") as stream:
+            backend_config = yaml.safe_load(stream)
+        io_util = IoUtil(config=config, backend_config=backend_config)
+        adapter = io_util.io_adapter
+
+        texts = iter(['hel', 'hello', 'hello world', 'hello world', 'hello world', 'hello world', 'hello world'])
+        class Resp:
+            def __init__(self, text):
+                self.text = json.dumps({'results': [{'text': text}]})
+        original_post = adapters.requests.post
+        original_sleep = adapters.time.sleep
+        adapters.requests.post = lambda url: Resp(next(texts))
+        adapters.time.sleep = lambda s: None
+        try:
+            result = adapter._do_process_result('http://x', io=None, wait=True)
+        finally:
+            adapters.requests.post = original_post
+            adapters.time.sleep = original_sleep
+        assert result == 'hello world'
+
+    def test_llama_cpp_process_stream_line(self):
+        config = {'BACKEND': 'llama_cpp', 'USER_START': '', 'USER_END': ''}
+        with open(os.path.realpath(os.path.join(os.path.dirname(__file__), "../backend_llama_cpp.yaml")), "r") as stream:
+            backend_config = yaml.safe_load(stream)
+        io_util = IoUtil(config=config, backend_config=backend_config)
+        adapter = io_util.io_adapter
+        conn = PlayerConnection(Player('test', 'm'))
+        io = IoAdapterBase(conn)
+        line = 'data: {"choices":[{"delta":{"content":"abc"}}]}'
+        assert adapter._process_stream_line(line, io, '') == 'abc'
+        assert adapter._process_stream_line('   ', io, 'abc') == 'abc'
 
     def test_stream_llama_cpp(self):
         config = {'BACKEND':'llama_cpp', 'USER_START':'', 'USER_END':''}

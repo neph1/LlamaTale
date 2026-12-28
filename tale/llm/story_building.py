@@ -1,4 +1,5 @@
 # This file contains the StoryBuilding class, which is responsible for generating the story background
+from copy import deepcopy
 from tale import parse_utils
 from tale.llm import llm_config
 from tale.llm.dynamic_story import DynamicStory
@@ -17,6 +18,6 @@ class StoryBuilding():
             story_type=story_type,
             world_mood=parse_utils.mood_string_from_int(world_mood),
             world_info=world_info)
-        request_body = self.default_body
+        request_body = deepcopy(self.default_body)
         return self.io_util.synchronous_request(request_body, prompt=prompt)
     
