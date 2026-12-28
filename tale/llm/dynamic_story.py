@@ -238,7 +238,6 @@ class DynamicStory(StoryBase):
             story["zones"][zone.name] = zone.get_info()
             story["zones"][zone.name]["name"] = zone.name
             story["zones"][zone.name]["locations"] = parse_utils.save_locations(zone.locations.values())
-        print(story)
         return story
 
     
