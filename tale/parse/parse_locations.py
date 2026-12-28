@@ -5,7 +5,17 @@ from tale.base import Exit
 from tale.coord import Coord
 from tale.dungeon.DungeonEntrance import DungeonEntrance
 from tale.load_items import load_item
-from tale.parse_utils import location_from_json, opposite_direction
+from tale.parse_utils import location_from_json, opposite_direction, _maybe_attach_trap
+
+
+def _attach_saved_trap(mudobj, data: dict) -> None:
+    """Attach a saved "trap" block to a rebuilt object. Traps that no longer
+    validate are skipped with a warning instead of aborting the whole load
+    (e.g. an OPEN trap saved on a Door exit that is rebuilt as a plain Exit)."""
+    try:
+        _maybe_attach_trap(mudobj, data)
+    except ValueError as exc:
+        print("warning: skipping trap that no longer validates on load: %s" % exc)
 
 
 def load_locations(json_file: dict) -> Tuple[dict, list]:
@@ -62,21 +72,26 @@ def load_locations(json_file: dict) -> Tuple[dict, list]:
                                         enter_msg=exit_to.get('enter_msg', 'You enter a dungeon.'))
                 exits.append(exit1)
                 exit1.bind(from_loc)
+                _attach_saved_trap(exit1, exit_to)
                 exit2 = Exit(directions=return_directions,
                              target_location=from_loc,
                              short_descr=exit_from['short_descr'], 
                              long_descr=exit_from['long_descr'])
                 exits.append(exit2)
                 exit2.bind(to_loc)
+                _attach_saved_trap(exit2, exit_from)
 
             else:
-                exits.append(Exit.connect(from_loc=from_loc,
+                exit1, exit2 = Exit.connect(from_loc=from_loc,
                                         directions=directions,
                                         short_descr=exit_to['short_descr'], 
                                         long_descr=exit_to['long_descr'],
                                         to_loc=to_loc,
                                         return_short_descr=exit_from['short_descr'], 
                                         return_long_descr=exit_from['long_descr'],
-                                        return_directions=return_directions))
+                                        return_directions=return_directions)
+                exits.append((exit1, exit2))
+                _attach_saved_trap(exit1, exit_to)
+                _attach_saved_trap(exit2, exit_from)
             parsed_exits.append([exit_from, exit_to])
     return zones, exits

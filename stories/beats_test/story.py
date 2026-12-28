@@ -27,6 +27,7 @@ class Story(JsonStory):
             corbin.quest = Quest(name="the cellar secret", type=QuestType.TALK,
                                  target=corbin.title, reason="find out what is in the cellar",
                                  giver=corbin.title)
+            corbin.example_voice = "Oh, sit down dear, you look half-frozen. Have you tried my brown bread? It's the only thing keeping this place standing."
 
     def init_player(self, player: Player) -> None:
         # test story: the (single) player may use wizard commands such as !set_beat

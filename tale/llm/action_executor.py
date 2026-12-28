@@ -44,8 +44,6 @@ class ActionExecutor:
     def execute(self, action: ActionResponse) -> list:
         """Perform the action. Returns deferred narration strings."""
         deferred = []
-        if action.goal:
-            self.npc.goal = action.goal
         if self.npc.output_thoughts and action.thoughts:
             self.npc.tell_others(f'\n{self.npc.title} thinks: *<it><rev> ' + action.thoughts + '</> *', evoke=False)
         if action.text:
@@ -115,7 +113,8 @@ class ActionExecutor:
         if action.target:
             target = self.npc.location.search_living(action.target)
             if target:
-                self.npc.start_attack(target)
+                if self.npc.start_attack(target) is None:
+                    return []  # combat not possible (no driver, or too tired)
                 return [f"{self.npc.title} attacks {target.title}"]
         return []
 

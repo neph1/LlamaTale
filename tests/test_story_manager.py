@@ -14,7 +14,8 @@ from tale.errors import SecurityViolation
 from tale.llm.dynamic_story import DynamicStory
 from tale.llm.LivingNpc import LivingNpc
 from tale.llm.responses.LocationResponse import LocationResponse
-from tale.story import StoryConfig
+from tale.story import StoryConfig, GameMode, MoneyType, TickMethod
+from tale.skills.skills import SkillType
 from tale.story_context import StoryContext
 from tale.story_manager import StoryManager, register, current, get
 from tale.zone import Zone
@@ -79,6 +80,29 @@ class TestConfig():
         mgr.set_config(supported_modes=["if", "mud"])
         modes = mgr.story.config.supported_modes
         assert {"IF", "MUD"} == {m.name for m in modes}
+
+    def test_set_config_enum_fields_accept_member_names(self):
+        mgr = StoryManager(make_story())
+        mgr.set_config(money_type="FANTASY", server_tick_method="TIMER", server_mode="MUD")
+        config = mgr.story.config
+        assert config.money_type is MoneyType.FANTASY
+        assert config.server_tick_method is TickMethod.TIMER
+        assert config.server_mode is GameMode.MUD
+        # get_config must keep working: no plain string poisoned the enum field
+        assert mgr.get_config()["money_type"] == "FANTASY"
+
+    def test_set_config_enum_fields_accept_values_case_insensitive(self):
+        mgr = StoryManager(make_story())
+        mgr.set_config(money_type="fantasy", server_tick_method="command")
+        assert mgr.story.config.money_type is MoneyType.FANTASY
+        assert mgr.story.config.server_tick_method is TickMethod.COMMAND
+
+    def test_set_config_invalid_enum_value_raises_without_poisoning(self):
+        mgr = StoryManager(make_story())
+        with pytest.raises(ValueError):
+            mgr.set_config(money_type="bogus")
+        assert mgr.story.config.money_type is MoneyType.NOTHING
+        assert mgr.get_config()["money_type"] == "NOTHING"
 
 
 class TestCombatConfig():
@@ -252,6 +276,14 @@ class TestLocations():
     def test_set_exits_unknown_zone(self):
         mgr = StoryManager(make_story())
         assert mgr.set_exits("Nope", "Room", []) is False
+
+    def test_set_exits_self_loop_warns_instead_of_raising(self, capsys):
+        # regression: a self-loop exit raised LocationIntegrityError through
+        # the MCP tool; set_exits now catches it, warns and returns False.
+        mgr = StoryManager(make_story())
+        mgr.add_location({"name": "Room", "descr": "A room", "world_location": [0, 0, 0]}, "TestZone")
+        assert mgr.set_exits("TestZone", "Room", [{"direction": "north", "name": "Room"}]) is False
+        assert "warning" in capsys.readouterr().out
 
     def test_add_location_complex(self):
         mgr = StoryManager(make_story())
@@ -433,6 +465,19 @@ class TestStoryProgression():
         assert mgr.story.config.startlocation_player == "TestZone.Cave"
         assert mgr.story.config.startlocation_wizard == "TestZone.Cave"
 
+    def test_set_start_location_warns_when_missing(self, capsys):
+        # regression: set_start_location silently accepted nonexistent
+        # locations; it now warns but still sets (the location may be
+        # created later, so this is not an error).
+        mgr = StoryManager(make_story())
+        mgr.set_start_location("TestZone", "Nowhere")
+        assert "warning" in capsys.readouterr().out
+        assert mgr.story.config.startlocation_player == "TestZone.Nowhere"
+        # an existing location sets without warning
+        mgr.add_location({"name": "Cave", "descr": "a cave"}, "TestZone")
+        mgr.set_start_location("TestZone", "Cave")
+        assert capsys.readouterr().out == ""
+
 
 class TestPersistence():
 
@@ -444,6 +489,23 @@ class TestPersistence():
         assert entrance is not None
         # the catalogue was loaded from the fixture
         assert len(mgr.story.catalogue.get_creatures()) >= 1
+
+    def test_load_missing_path_raises_clear_error(self):
+        # regression: loading a nonexistent path surfaced a cryptic KeyError
+        # ('name') because load_json silently returns {} for missing files;
+        # load now raises a clear ValueError and leaves the state untouched.
+        mgr = StoryManager(make_story())
+        with pytest.raises(ValueError, match="no saved story found"):
+            mgr.load("/tmp/definitely-not-a-story-xyz")
+        empty = tempfile.mkdtemp(prefix='llamatale_mgr_empty_')
+        try:
+            with pytest.raises(ValueError, match="no saved story found"):
+                mgr.load(empty)
+        finally:
+            shutil.rmtree(empty, ignore_errors=True)
+        # the failed loads did not touch the current state
+        assert mgr.get_config()["name"] == "Test Story"
+        assert mgr.list_zones()
 
     def test_save_absolute_path_allowed(self):
         # the MCP server routes saves through StoryManager, which allows
@@ -462,6 +524,83 @@ class TestPersistence():
         for path in ('/', '/etc', '/usr/local/saves'):
             with pytest.raises(SecurityViolation):
                 mgr.save(path)
+
+    def test_save_load_roundtrip_keeps_npc_in_location(self):
+        # regression: save_locations capitalizes location names while the
+        # npc's saved 'location' keeps its original case; the load-time
+        # placement lookup must be case-insensitive or the npc ends up in
+        # Limbo instead of its saved location.
+        mgr = StoryManager(make_story())
+        mgr.add_location({"name": "The Salted Eel", "descr": "a tavern"}, "TestZone")
+        mgr.add_creature({"name": "rat", "type": "Mob", "level": 1})
+        assert mgr.spawn_npc("rat", "TestZone", "The Salted Eel")
+        target = tempfile.mkdtemp(prefix='llamatale_mgr_save_')
+        try:
+            mgr.save(target)
+            mgr.load(target)
+            npc = mgr.get_npc("rat")
+            assert npc, "npc must survive the round-trip"
+            assert npc["location"]["name"].lower() == "the salted eel"
+            livings = mgr.get_location_live("TestZone", "The Salted Eel")["livings"]
+            assert [l["name"].lower() for l in livings] == ["rat"]
+        finally:
+            shutil.rmtree(target, ignore_errors=True)
+
+    def test_save_load_roundtrip_preserves_npc_skills(self):
+        # regression: load_stats assigned the json module as skill values and
+        # keyed them by WeaponType instead of SkillType, so loaded npcs lost
+        # their skills and any save after load crashed on JSON serialization.
+        mgr = StoryManager(make_story())
+        mgr.add_location({"name": "Cave", "descr": "a cave"}, "TestZone")
+        mgr.add_creature({"name": "goblin", "type": "Mob", "level": 1})
+        assert mgr.spawn_npc("goblin", "TestZone", "Cave") is True
+        perception_before = mgr.story.world.get_npc("goblin").stats.skills.get(SkillType.PERCEPTION)
+        target = tempfile.mkdtemp(prefix='llamatale_mgr_save_')
+        target2 = tempfile.mkdtemp(prefix='llamatale_mgr_save2_')
+        try:
+            mgr.save(target)
+            mgr.load(target)
+            skills = mgr.story.world.get_npc("goblin").stats.skills
+            assert all(isinstance(k, SkillType) for k in skills), skills
+            assert all(isinstance(v, int) for v in skills.values()), skills
+            assert skills.get(SkillType.PERCEPTION) == perception_before
+            # a save after load must not crash on the loaded state
+            mgr.save(target2)
+            assert os.path.exists(os.path.join(target2, 'world.json'))
+        finally:
+            shutil.rmtree(target, ignore_errors=True)
+            shutil.rmtree(target2, ignore_errors=True)
+
+    def test_save_load_roundtrip_preserves_traps(self):
+        # regression: traps live in story_data["trap"] and save_locations didn't
+        # serialize them, so room/exit/item traps were lost on load.
+        mgr = StoryManager(make_story())
+        mgr.add_location({"name": "Cave", "descr": "a cave"}, "TestZone")
+        mgr.add_location({"name": "Hall", "descr": "a hall"}, "TestZone")
+        assert mgr.set_exits("TestZone", "Cave", [{"direction": "east", "name": "Hall"}])
+        mgr.add_item({"name": "chest", "type": "Container"})
+        assert mgr.spawn_item("chest", "TestZone", "Cave")
+        ok, err = mgr.add_trap("TestZone", "Cave", "room",
+                               {"level": 3, "trigger": "ENTER", "effect": "ALARM"})
+        assert ok, err
+        ok, err = mgr.add_trap("TestZone", "Cave", "east",
+                               {"level": 2, "trigger": "TOUCH", "effect": "DAMAGE"})
+        assert ok, err
+        ok, err = mgr.add_trap("TestZone", "Cave", "chest",
+                               {"level": 4, "trigger": "OPEN", "effect": "DAMAGE"})
+        assert ok, err
+        target = tempfile.mkdtemp(prefix='llamatale_mgr_save_')
+        try:
+            mgr.save(target)
+            mgr.load(target)
+            room_trap = mgr.get_trap("TestZone", "Cave", "room")
+            assert room_trap.get("trigger") == "ENTER" and room_trap.get("effect") == "ALARM"
+            exit_trap = mgr.get_trap("TestZone", "Cave", "east")
+            assert exit_trap.get("trigger") == "TOUCH", exit_trap
+            item_trap = mgr.get_trap("TestZone", "Cave", "chest")
+            assert item_trap.get("trigger") == "OPEN", item_trap
+        finally:
+            shutil.rmtree(target, ignore_errors=True)
 
 
 class TestLlmGeneration():
@@ -855,6 +994,52 @@ class TestEventPolling():
         assert mgr.poll_events() == []
         assert mgr._events.cursor == 0
 
+    def test_poll_delivers_pending_events_without_driver(self):
+        # regression: wiretap events are store-and-forward, delivered by the
+        # driver's pubsub.sync() each tick. In a driver-less process (the
+        # in-process MCP test server) nothing ever synced, so poll_events saw
+        # nothing even though the events had happened. poll_events now
+        # delivers pending events on the subscribed wiretap topics itself.
+        mgr = StoryManager(make_story())
+        mgr.add_location({"name": "Cave", "descr": "A cave", "world_location": [0, 0, 0]}, "TestZone")
+        mgr.add_creature({"name": "goblin", "type": "Mob", "gender": "m", "race": "human",
+                          "level": 1, "description": "A goblin"})
+        assert mgr.spawn_npc("goblin", "TestZone", "Cave") is True
+        ok, err = mgr.npc_say("goblin", "Halt, traveller!")
+        assert ok is True and err == ""
+        # deliberately no manual pubsub.sync() here -- that is what the fix provides
+        events = mgr.poll_events(0)
+        assert [e["text"] for e in events] == ["Halt, traveller!"]
+        assert events[0]["kind"] == "wiretap-location"
+        assert events[0]["source"] == "Cave"
+        # polling with the cursor returns nothing new
+        assert mgr.poll_events(events[-1]["index"]) == []
+
+    def test_poll_does_not_flush_driver_topics(self):
+        # poll_events must only sync the wiretap topics it subscribed to:
+        # driver-* topic events may only be executed by the driver loop,
+        # never delivered early by a polling agent.
+        mgr = StoryManager(make_story())
+        mgr.add_location({"name": "Cave", "descr": "A cave", "world_location": [0, 0, 0]}, "TestZone")
+        received = []
+
+        class Recorder(pubsub.Listener):
+            def pubsub_event(self, topicname, event):
+                received.append(event)
+
+        recorder = Recorder()
+        driver_topic = pubsub.topic("driver-pending-actions")
+        driver_topic.subscribe(recorder)
+        pending_before = len(driver_topic.events)
+        try:
+            driver_topic.send("pending action placeholder")
+            mgr.poll_events(0)
+            assert received == []
+            assert len(driver_topic.events) == pending_before + 1  # still pending
+        finally:
+            driver_topic.unsubscribe(recorder)
+            del driver_topic.events[pending_before:]  # don't leak the placeholder into other tests
+
     def test_poll_captures_location_tell(self):
         mgr = StoryManager(make_story())
         mgr.add_location({"name": "Cave", "descr": "A cave", "world_location": [0, 0, 0]}, "TestZone")
@@ -1107,6 +1292,17 @@ class TestLiveMutations():
         ok, err = mgr.move_npc("goblin", "TestZone", "Nope")
         assert ok is False and "not found" in err
 
+    def test_move_npc_without_driver_config(self):
+        # regression: in a driver-less process (the in-process MCP test app)
+        # mud_context.config is None, and moving an npc into a location with
+        # exits crashed in Location.look() on config.show_exits_in_look.
+        mud_context.config = None
+        mud_context.driver = None
+        mgr = self._seed()
+        ok, err = mgr.move_npc("goblin", "TestZone", "Hall")
+        assert ok is True and err == ""
+        assert mgr.story.world.get_npc("goblin").location.name == "Hall"
+
     def test_npc_say(self):
         mgr = self._seed()
         ok, err = mgr.npc_say("goblin", "Halt, traveller!")
@@ -1174,3 +1370,28 @@ class TestLiveMutations():
         mgr = self._seed()
         ok, err = mgr.npc_do("goblin", {})
         assert ok is False and "action" in err
+
+    def test_npc_do_take_missing_item(self):
+        # regression: npc_do take with an item that is not present returned
+        # success although nothing happened; it now returns a clear error.
+        mgr = self._seed()
+        ok, err = mgr.npc_do("goblin", {"action": "take", "item": "nonexistent sword"})
+        assert ok is False
+        assert "not found" in err
+        # taking an item that IS present still works
+        ok, err = mgr.npc_do("goblin", {"action": "take", "item": "torch"})
+        assert ok is True and err == ""
+
+    def test_npc_say_target_not_in_same_location(self):
+        # regression: npc_say with a target in another location returned
+        # success although the target never heard the message; it now
+        # returns a clear error (the docstring already requires the target
+        # to be in the same location).
+        mgr = self._seed()
+        ok, err = mgr.npc_say("goblin", "oi", target="orc")  # orc is in Hall, goblin in Cave
+        assert ok is False
+        assert "same location" in err
+        # a target in the same location still works
+        mgr.move_npc("orc", "TestZone", "Cave")
+        ok, err = mgr.npc_say("goblin", "oi", target="orc")
+        assert ok is True and err == ""

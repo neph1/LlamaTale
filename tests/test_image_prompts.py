@@ -20,6 +20,7 @@ class RecordingIoUtil(IoUtil):
         self.response = response
         self.requests = []
         self.image_gen_enabled = False
+        self.io_adapter = None
 
     def synchronous_request(self, request_body: dict, prompt: str = None, context: str = '') -> str:
         self.requests.append((deepcopy(request_body), prompt))

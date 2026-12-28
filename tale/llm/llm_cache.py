@@ -21,6 +21,10 @@ def cache_event(event: str, event_hash: int = -1) -> int:
         event_cache[event_hash] = event
     return event_hash
 
+def get_event(event_hash: int) -> str:
+    """ Gets a single event from the cache. """
+    return event_cache.get(event_hash, '')
+
 def get_events(event_hashes: list[int]) -> str:
     """ Gets events from the cache. """
     return "<break>".join([event_cache.get(event_hash, '') for event_hash in event_hashes])

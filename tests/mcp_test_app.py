@@ -4,7 +4,7 @@ Standalone MCP server test app for LlamaTale.
 This launches the in-process MCP server (``tale/mcp/server.py``) *without*
 loading any specific story. It wraps a bare :class:`DynamicStory` (the story
 type the MCP server targets) in a :class:`StoryManager`, registers it, and
-starts the streamable-HTTP MCP endpoint on ``127.0.0.1:<port>/mcp``.
+starts the streamable-HTTP MCP endpoint on ``127.0.0.1:<port>/llamatale-mcp``.
 
 That makes it easy to launch and test the MCP server in isolation, without
 having to pick and start a full story first.
@@ -27,8 +27,8 @@ Options
 --self-test     Run the built-in round-trip test and exit.
 --no-seed       Do not add the small starter world (zone/location/item/creature).
 
-The MCP endpoint is at ``http://127.0.0.1:<port>/mcp`` (note the ``/mcp`` path;
-hitting ``http://127.0.0.1:<port>/`` returns 404).
+The MCP endpoint is at ``http://127.0.0.1:<port>/llamatale-mcp`` (the path is
+``tale.mcp.server.MCP_PATH``; hitting ``http://127.0.0.1:<port>/`` returns 404).
 
 'Tale' mud driver, mudlib and interactive fiction framework
 Copyright by Irmen de Jong (irmen@razorvine.net)
@@ -135,7 +135,7 @@ def start(port: int, seed: bool = True):
 
 
 def print_banner(port: int) -> None:
-    url = "http://127.0.0.1:%d/llamatale-mcp" % port
+    url = "http://127.0.0.1:%d%s" % (port, mcp_server.MCP_PATH)
     print()
     print("=" * 64)
     print("  LlamaTale MCP test server is running")
@@ -143,7 +143,7 @@ def print_banner(port: int) -> None:
     print("  MCP endpoint (streamable-HTTP):")
     print("      %s" % url)
     print()
-    print("  NOTE: the path is '/mcp'. Hitting")
+    print("  NOTE: the path is '%s'. Hitting" % mcp_server.MCP_PATH)
     print("      http://127.0.0.1:%d/   returns 404." % port)
     print()
     print("  Connect with any streamable-HTTP MCP client, e.g.::")
@@ -207,7 +207,7 @@ async def _selftest(port: int) -> int:
     from mcp import ClientSession
     from mcp.client.streamable_http import streamablehttp_client
 
-    url = "http://127.0.0.1:%d/mcp" % port
+    url = "http://127.0.0.1:%d%s" % (port, mcp_server.MCP_PATH)
     passed, failed = 0, 0
     async with streamablehttp_client(url) as (read, write, _):
         async with ClientSession(read, write) as session:

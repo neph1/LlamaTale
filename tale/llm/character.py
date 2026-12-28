@@ -46,7 +46,6 @@ class CharacterBuilding():
                 previous_conversation=context.conversation,
                 character2=context.speaker_name,
                 character1=context.target_name,
-                dialogue_template=self.dialogue_template,
                 sentiment=sentiment)
         request_body = deepcopy(self.default_body)
 
@@ -65,7 +64,6 @@ class CharacterBuilding():
         """ Generate a character card based on the current story context"""
         prompt = self.character_prompt.format(
             context = '{context}',
-            character_template=self.character_template,
             keywords=', '.join(character_context.key_words))
         request_body = deepcopy(self.default_body)
         try:
@@ -84,6 +82,8 @@ class CharacterBuilding():
                 else:
                     characters[living.name] = f"{living.short_description} (dead)"
         items = [item.name for item in location.items if item.visible]
+        if isinstance(last_action, (list, tuple)):
+            last_action = '; '.join(str(action) for action in last_action)
         prompt = self.idle_action_prompt.format(
             last_action=last_action if last_action else f"{character_name} arrives in {location.name}",
             location=": ".join([location.title, location.short_description]),
@@ -110,11 +110,9 @@ class CharacterBuilding():
 
         prompt = self.pre_prompt
         prompt += self.travel_prompt.format(
-            location_name=location.name,
             locations=locations,
             directions=directions,
-            character=character_card,
-            character_name=character_name)
+            character=character_card)
         request_body = deepcopy(self.default_body)
         text = self.io_util.synchronous_request(request_body, prompt=prompt)
         text = json_util.strip_reasoning_sections(text)
@@ -141,8 +139,7 @@ class CharacterBuilding():
         prompt += self.free_form_action_prompt.format(
             context = '{context}',
             character_name=action_context.character_name,
-            previous_events=action_context.event_history.replace('<break>', '\n'),
-            action_template=self.action_template)
+            previous_events=action_context.event_history.replace('<break>', '\n'))
         request_body = deepcopy(self.default_body)
         try:
             model = self.io_util.structured_request(request_body, prompt=prompt, model=ActionListSchema, context=action_context.to_prompt_string())
@@ -157,7 +154,6 @@ class CharacterBuilding():
             context=follow_context.to_prompt_string(),
             character_name=follow_context.character_name,
                                                     target=follow_context.asker_name,
-                                                    follow_template=self.follow_template,
                                                     target_reason=follow_context.asker_reason)
         request_body = deepcopy(self.default_body)
         try:

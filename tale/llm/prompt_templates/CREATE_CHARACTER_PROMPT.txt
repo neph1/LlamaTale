@@ -1,2 +1,2 @@
 <context>{context}</context>
-[USER_START] Create a diverse character with rich personality that can be interacted with using the story context and keywords. {{quest_prompt}} Do not mention height. Keywords: {keywords}. Fill in the blanks in the structured format provided.
+[USER_START] Create a diverse character with rich personality that can be interacted with using the story context and keywords. Do not mention height. Keywords: {keywords}. Fill in the blanks in the structured format provided.

@@ -695,6 +695,13 @@ class Wearable(Item):
         }}
         return {key: value for key, value in dict_values.items() if value != 0}
 
+def _show_exits_in_look() -> bool:
+    """Whether location looks list their exits. Defaults to True (the
+    StoryConfig default) when no driver has installed a config yet, so
+    driver-less processes (e.g. the in-process MCP server) don't crash."""
+    return getattr(mud_context.config, 'show_exits_in_look', True)
+
+
 class Location(MudObject):
     """
     A location in the mud world. Livings and Items are in it.
@@ -813,7 +820,7 @@ class Location(MudObject):
         if exclude_living is not None and getattr(exclude_living, "hidden", False):
             paragraphs.append("<dim>[hidden]</>")
         if short:
-            if self.exits and mud_context.config.show_exits_in_look:
+            if self.exits and _show_exits_in_look():
                 paragraphs.append("Exits: " + ", ".join(sorted(set(self.exits.keys()))))
             if self.items:
                 item_names = sorted(item.name for item in self.items)
@@ -828,7 +835,7 @@ class Location(MudObject):
             paragraphs.append(self.description)
         if self.roleplay_description:
             paragraphs.append(self.roleplay_description)
-        if self.exits and mud_context.config.show_exits_in_look:
+        if self.exits and _show_exits_in_look():
             exits_seen = set()  # type: Set[Exit]
             exit_paragraph = []  # type: List[str]
             for exit_name in sorted(self.exits):
@@ -1516,6 +1523,12 @@ class Living(MudObject):
 
     def start_attack(self, defender: 'Living', target_body_part: wearable.WearLocation= None) -> combat.Combat:
         """Starts attacking the given living for one round."""
+        if mud_context.driver is None:
+            # combat narration and death handling need the driver; without one
+            # (driver-less processes such as the in-process MCP test server)
+            # attacking is not possible
+            self.tell("You can't attack right now.")
+            return None
         if self.stats.action_points < 1:
             self.tell("You are too tired to attack.")
             return

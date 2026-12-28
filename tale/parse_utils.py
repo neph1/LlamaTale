@@ -8,7 +8,7 @@ from tale.equip_npcs import equip_npc
 from tale.item_spawner import ItemSpawner
 from tale.items import generic
 from tale.llm.LivingNpc import LivingNpc
-from tale.load_items import load_item
+from tale.load_items import load_item, _insert
 from tale.skills.magic import MagicType
 from tale.npc_defs import StationaryMob, StationaryNpc, Trader
 from tale.races import BodyType, UnarmedAttack
@@ -17,6 +17,7 @@ from tale.scenario import Beat, load_beats
 from tale.story import GameMode, MoneyType, TickMethod, StoryConfig
 from tale.combat import parse_combat_type
 from tale.story_context import StoryContext
+from tale.skills.skills import SkillType
 from tale.skills.weapon_type import WeaponType
 import json
 import re
@@ -252,19 +253,8 @@ def save_story_config(config: StoryConfig) -> dict:
     return json_file
 
 
-def _insert(new_item: Item, locations, location: str):
-    location_parts = location.split('.')
-    if len(location_parts) == 2:
-        zone = locations.get(location_parts[0])
-        loc = zone.get_location(location_parts[1])
-    else:
-        loc = locations.get(location)
-    if loc:
-        loc.insert(new_item, None)
-
 def remove_special_chars(message: str):
-    re.sub('[^A-Za-z0-9 .,_\'\"]+', '', message)
-    return message
+    return re.sub('[^A-Za-z0-9 .,_\'\"]+', '', message)
         
 def trim_response(message: str):
     """ Removes special chars from response"""
@@ -612,7 +602,7 @@ def load_stats(json_stats: dict) -> Stats:
         json_skills = json_stats['skills'] # type: dict
         for skill in json_skills.keys():
             int_skill = int(skill)
-            stats.skills[WeaponType(int_skill)] = json
+            stats.skills.set(SkillType(int_skill), json_skills[skill])
     return stats
     
 def save_items(items: List[Item]) -> list[dict]:
@@ -624,6 +614,12 @@ def save_items(items: List[Item]) -> list[dict]:
         
         if item_type == 'Food' or item_type == 'Drink':
             json_item['poisoned'] = item.poisoned
+        # traps live in story_data under the "trap" key (tale/traps.py TRAP_KEY);
+        # serialize the block so they survive a save/load round-trip.
+        # (TrapItem.to_dict already includes it.)
+        trap = item.story_data.get('trap')
+        if trap and 'trap' not in json_item:
+            json_item['trap'] = trap
         json_items.append(json_item)
     return json_items
 
@@ -638,6 +634,9 @@ def save_locations(locations: List[Location]) -> dict:
         json_location['world_location'] = location.world_location.as_tuple()
         json_location['built'] = location.built
         json_location['concealment'] = location.concealment
+        trap = location.story_data.get('trap')
+        if trap:
+            json_location['trap'] = trap
         exits = []
         for exit in location.exits.values():
             json_exit = {}
@@ -645,6 +644,9 @@ def save_locations(locations: List[Location]) -> dict:
             json_exit['short_descr'] = exit.short_description
             json_exit['long_descr'] = exit.description
             json_exit['direction'] = next(iter(exit.aliases)) if exit.aliases else '' # not pretty, but works
+            trap = exit.story_data.get('trap')
+            if trap:
+                json_exit['trap'] = trap
             exits.append(json_exit)
         json_location['exits'] = list({exit['name']: exit for exit in exits}.values())
         json_location['items'] = save_items(location.items)

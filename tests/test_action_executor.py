@@ -33,9 +33,12 @@ class TestActionExecutor():
         self.trace = MsgTraceNPC("fritz", "m", race="human")
         self.location.init_inventory([self.npc, self.trace])
 
-    def test_execute_sets_goal(self):
+    def test_execute_does_not_overwrite_goal(self):
+        # action.goal is a transient per-action rationale, never written back
+        # to the persistent npc goal
+        self.npc.goal = 'original goal'
         result = self.npc.action_executor.execute(make_action(goal='be merry'))
-        assert self.npc.goal == 'be merry'
+        assert self.npc.goal == 'original goal'
         assert result == []
 
     def test_thoughts_output_when_enabled(self):

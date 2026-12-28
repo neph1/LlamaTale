@@ -12,13 +12,14 @@ server depends on.
 'Tale' mud driver, mudlib and interactive fiction framework
 """
 
+import enum
 import os
 import random
 import threading
 import weakref
 from typing import Optional
 
-from tale import pubsub
+from tale import pubsub, mud_context
 from tale.base import Item, Living, Location, Exit, Door
 from tale.combat import lethality_guidance, parse_combat_type
 from tale.effects import EffectRunner
@@ -107,6 +108,19 @@ def _read_template(filename: str) -> str:
         return ""
 
 
+def _coerce_enum_field(field: str, value: str, enum_type) -> enum.Enum:
+    """Coerce a string to the enum type of a config field. Accepts the member
+    name or value, case-insensitive, so JSON/MCP clients can set enum-typed
+    fields (``money_type``, ``server_tick_method``, ``server_mode``) without
+    poisoning the config with a plain string. Raises ValueError for unknown
+    values."""
+    for member in enum_type:
+        if value.upper() == member.name or value.lower() == str(member.value).lower():
+            return member
+    raise ValueError("invalid value %r for config field %r (expected one of: %s)"
+                     % (value, field, ", ".join(m.name for m in enum_type)))
+
+
 class StoryManager:
     """Modification layer over a :class:`~tale.llm.dynamic_story.DynamicStory`.
 
@@ -131,6 +145,7 @@ class StoryManager:
         # Stage 2: a manager-owned ring buffer of wiretap events, subscribed to
         # the live world's wiretap topics so an agent can poll what is happening.
         self._events = StoryEvents(maxlen=500)
+        self._wiretap_topics = set()  # names of the wiretap topics we subscribed to
         self._subscribe_events()
         # typed story events drive beat goal completion (tale/scenario.py)
         self._beat_events = _BeatEventListener(self)
@@ -166,13 +181,19 @@ class StoryManager:
         locations/NPCs appear.
         """
         for location in self._story._world._locations.values():
-            location.get_wiretap().subscribe(self._events)
+            tap = location.get_wiretap()
+            tap.subscribe(self._events)
+            self._wiretap_topics.add(tap.name)
         for npc in self._story.world.npcs.values():
-            npc.get_wiretap().subscribe(self._events)
+            tap = npc.get_wiretap()
+            tap.subscribe(self._events)
+            self._wiretap_topics.add(tap.name)
         driver = self._driver
         if driver:
             for conn in driver.all_players.values():
-                conn.player.get_wiretap().subscribe(self._events)
+                tap = conn.player.get_wiretap()
+                tap.subscribe(self._events)
+                self._wiretap_topics.add(tap.name)
 
     def poll_events(self, since: int = 0) -> list:
         """Wiretap events with ``index > since`` (newest last).
@@ -180,7 +201,18 @@ class StoryManager:
         Each event is ``{"index", "time", "kind", "source", "text"}`` where
         ``kind`` is ``"wiretap-location"`` or ``"wiretap-living"``. Poll with
         the highest ``index`` you have seen to avoid re-reading old events.
+
+        Pending events on the subscribed wiretap topics are delivered first:
+        ``Location.tell``/``Living.tell`` send store-and-forward, and without
+        a driver tick loop calling ``pubsub.sync()`` they would never reach
+        the listener (e.g. in the driver-less in-process MCP server). Only
+        the wiretap topics are synced here -- never the ``driver-*`` topics,
+        whose events may only be executed by the driver loop.
         """
+        for name in list(self._wiretap_topics):
+            tap = pubsub.all_topics.get(name)
+            if tap is not None:
+                tap.sync()
         return self._events.since(since)
 
     def reset_events(self) -> None:
@@ -277,7 +309,9 @@ class StoryManager:
 
     def set_config(self, **fields) -> None:
         """Set the given config fields. ``supported_modes`` accepts a list of
-        mode names; ``context`` accepts a base-story string. When
+        mode names; ``context`` accepts a base-story string. Enum-typed fields
+        (``money_type``, ``server_tick_method``, ``server_mode``) accept the
+        member name or value as a string, case-insensitive. When
         ``combat_type`` is given without ``lethal``, lethality defaults to the
         tone's ``lethal_by_default`` (True for free text), matching
         :func:`tale.parse_utils.load_story_config`."""
@@ -293,6 +327,9 @@ class StoryManager:
             lethal = fields.pop("lethal", None)
             for key, value in fields.items():
                 if hasattr(config, key):
+                    current = getattr(config, key)
+                    if isinstance(current, enum.Enum) and isinstance(value, str):
+                        value = _coerce_enum_field(key, value, type(current))
                     setattr(config, key, value)
             if combat_type is not None:
                 ok, error = self._apply_combat_type(combat_type, lethal)
@@ -451,6 +488,15 @@ class StoryManager:
         return exit in the opposite direction. This is also the format that
         ``save_locations``/``load_locations`` round-trip.
         """
+        try:
+            return self._set_exits(zone, name, exits)
+        except LocationIntegrityError as exc:
+            # e.g. a self-loop exit or a colliding exit alias: respond with a
+            # warning instead of raising through the MCP tool
+            print("warning: set_exits on '%s' in zone '%s' failed: %s" % (name, zone, exc))
+            return False
+
+    def _set_exits(self, zone: str, name: str, exits: list) -> bool:
         with self._lock:
             if self._zone(zone) is None:
                 return False
@@ -887,9 +933,13 @@ class StoryManager:
 
         Uses the location's stored name (case as created) so the driver's
         start-location lookup finds it after a save/load round-trip.
+        Warns (but still sets) when the location does not exist yet -- it may
+        be created later, so this is not treated as an error.
         """
         with self._lock:
             _zone_obj, location = self._zone_location(zone, name)
+            if location is None:
+                print("warning: start location '%s.%s' not found; setting it anyway" % (zone, name))
             location_name = location.name if location else name
             location = f"{zone}.{location_name}"
             self._story.config.startlocation_player = location
@@ -910,8 +960,13 @@ class StoryManager:
 
         Reads ``world.json``, ``story_config.json`` and (if present) ``llm_cache.json``
         from ``path`` and rebuilds the story's zones, locations, catalogue, live
-        NPCs/items and spawners in place.
+        NPCs/items and spawners in place. Raises ValueError with a clear message
+        when ``path`` does not contain a saved story (previously this surfaced
+        as a cryptic KeyError from the silent empty-dict load_json).
         """
+        if not (os.path.isfile(os.path.join(path, 'world.json'))
+                and os.path.isfile(os.path.join(path, 'story_config.json'))):
+            raise ValueError("no saved story found at '%s' (expected world.json and story_config.json)" % path)
         with self._lock:
             from tale.llm.dynamic_story import WorldInfo, Catalogue, load_authored_beats
             from tale.parse import parse_locations
@@ -1234,6 +1289,8 @@ class StoryManager:
                 living = self._find_living(target)
                 if living is None:
                     return False, f"target '{target}' not found"
+                if living.location is not npc.location:
+                    return False, f"target '{target}' is not in the same location as '{name}'"
                 npc.tell_others(text, target=living, evoke=False)
             else:
                 npc.tell_others(text, evoke=False)
@@ -1252,6 +1309,8 @@ class StoryManager:
             target = self._find_living(target_name)
             if target is None:
                 return False, f"target '{target_name}' not found"
+            if mud_context.driver is None:
+                return False, "combat requires a running driver (none is installed in this process)"
             npc.start_attack(target)
             return True, ""
 
@@ -1275,6 +1334,14 @@ class StoryManager:
                 return False, "action dict needs an 'action' field"
             if not response.action:
                 return False, "action dict needs an 'action' field"
+            if response.action == 'take':
+                # respond with a clear error instead of silently doing nothing
+                # when the item is nowhere to be found (mirrors the executor's
+                # own lookup: item or target, location only, not inventory)
+                item_name = response.item or response.target
+                if item_name and npc.search_item(item_name, include_inventory=False,
+                                                 include_location=True) is None:
+                    return False, f"item '{item_name}' not found in '{npc.location.name}'"
             npc._parse_action(response)
             return True, ""
 

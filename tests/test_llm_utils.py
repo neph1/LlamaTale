@@ -93,17 +93,17 @@ class TestLlmUtils():
 
     def test_generate_dialogue(self):
         # mostly testing that prompt works
-        self.llm_util._character.io_util.response = ['{"response":"Hello there", "sentiment":"cheerful", "give":"ale"}']
+        self.llm_util._character.io_util.response = ['{"response":"Hello there", "sentiment":"friendly", "give":"ale"}']
         result, item, sentiment = self.llm_util.generate_dialogue(conversation='test conversation', 
                                                             character_card='{}', 
                                                             character_name='Norhardt', 
                                                             target='Arto', 
                                                             target_description='{}', 
-                                                            sentiment='cheerful', 
+                                                            sentiment='friendly', 
                                                             location_description='{}')
         assert(result == 'Hello there')
         assert(item == 'ale')
-        assert(sentiment == 'cheerful')
+        assert(sentiment == 'friendly')
 
         
     def test_generate_dialogue_json(self):
@@ -114,7 +114,7 @@ class TestLlmUtils():
                                                             character_name='Norhardt', 
                                                             target='Arto', 
                                                             target_description='{}', 
-                                                            sentiment='cheerful', 
+                                                            sentiment='friendly', 
                                                             location_description='{}')
         assert(result.startswith("Autumn greets Test character")) 
         assert(item == None)
