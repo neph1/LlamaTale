@@ -598,7 +598,12 @@ class StoryManager:
     # -- world contents (live objects) ------------------------------------------
 
     def spawn_npc(self, creature_name: str, zone: str, location_name: str) -> bool:
-        """Spawn a live NPC (from the catalogue) in a location."""
+        """Spawn a live NPC (from the catalogue) in a location.
+
+        Returns False when a live NPC with the same name already exists:
+        names are the identity of live NPCs (world.add_npc refuses duplicate
+        registrations), and spawning one anyway would leave an unregistered
+        ghost NPC in the location."""
         with self._lock:
             creature = self._story.catalogue.get_creature(creature_name)
             if not creature:
@@ -608,8 +613,9 @@ class StoryManager:
                 return False
             npcs = parse_utils.load_npcs([creature], world_items=self._story.catalogue.get_items())
             npc = next(iter(npcs.values()))
+            if not self._story.world.add_npc(npc):
+                return False
             location.insert(npc, None)
-            self._story.world.add_npc(npc)
             self._subscribe_events()   # subscribe to the new NPC's wiretap
             return True
 

@@ -343,10 +343,26 @@ class TestWorldContents():
         mgr = StoryManager(make_story())
         self._seed(mgr)
         assert mgr.spawn_npc("goblin", "TestZone", "Cave") is True
-        assert mgr.spawn_npc("goblin", "TestZone", "Cave") is True  # spawn again is fine
         npcs = mgr.list_world_npcs()
         assert npcs["Goblin"] is not None
         assert mgr.story.world.get_npc("goblin") is not None
+
+    def test_spawn_npc_rejects_duplicate_names(self):
+        # regression: spawn_npc ignored world.add_npc's duplicate refusal and
+        # inserted the npc into the location anyway, leaving an unregistered
+        # ghost NPC sharing the original's name (live NPCs are keyed by name,
+        # so duplicates break name-based lookup). Re-spawning an existing
+        # name now returns False and places nothing.
+        mgr = StoryManager(make_story())
+        self._seed(mgr)
+        mgr.add_location({"name": "Hall", "descr": "A hall"}, "TestZone")
+        assert mgr.spawn_npc("goblin", "TestZone", "Cave") is True
+        assert mgr.spawn_npc("goblin", "TestZone", "Cave") is False
+        assert mgr.spawn_npc("goblin", "TestZone", "Hall") is False
+        assert mgr.get_location_live("TestZone", "Hall")["livings"] == []
+        cave_livings = mgr.get_location_live("TestZone", "Cave")["livings"]
+        assert [l["name"] for l in cave_livings] == ["goblin"]
+        assert mgr.story.world.get_npc("goblin").location.name == "Cave"
 
     def test_spawn_item(self):
         mgr = StoryManager(make_story())
