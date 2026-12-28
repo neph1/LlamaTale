@@ -956,8 +956,13 @@ class StoryManager:
 
         Reads ``world.json``, ``story_config.json`` and (if present) ``llm_cache.json``
         from ``path`` and rebuilds the story's zones, locations, catalogue, live
-        NPCs/items and spawners in place.
+        NPCs/items and spawners in place. Raises ValueError with a clear message
+        when ``path`` does not contain a saved story (previously this surfaced
+        as a cryptic KeyError from the silent empty-dict load_json).
         """
+        if not (os.path.isfile(os.path.join(path, 'world.json'))
+                and os.path.isfile(os.path.join(path, 'story_config.json'))):
+            raise ValueError("no saved story found at '%s' (expected world.json and story_config.json)" % path)
         with self._lock:
             from tale.llm.dynamic_story import WorldInfo, Catalogue, load_authored_beats
             from tale.parse import parse_locations

@@ -477,6 +477,23 @@ class TestPersistence():
         # the catalogue was loaded from the fixture
         assert len(mgr.story.catalogue.get_creatures()) >= 1
 
+    def test_load_missing_path_raises_clear_error(self):
+        # regression: loading a nonexistent path surfaced a cryptic KeyError
+        # ('name') because load_json silently returns {} for missing files;
+        # load now raises a clear ValueError and leaves the state untouched.
+        mgr = StoryManager(make_story())
+        with pytest.raises(ValueError, match="no saved story found"):
+            mgr.load("/tmp/definitely-not-a-story-xyz")
+        empty = tempfile.mkdtemp(prefix='llamatale_mgr_empty_')
+        try:
+            with pytest.raises(ValueError, match="no saved story found"):
+                mgr.load(empty)
+        finally:
+            shutil.rmtree(empty, ignore_errors=True)
+        # the failed loads did not touch the current state
+        assert mgr.get_config()["name"] == "Test Story"
+        assert mgr.list_zones()
+
     def test_save_absolute_path_allowed(self):
         # the MCP server routes saves through StoryManager, which allows
         # (validated) absolute paths
