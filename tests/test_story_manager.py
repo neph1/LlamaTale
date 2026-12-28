@@ -15,6 +15,7 @@ from tale.llm.dynamic_story import DynamicStory
 from tale.llm.LivingNpc import LivingNpc
 from tale.llm.responses.LocationResponse import LocationResponse
 from tale.story import StoryConfig, GameMode, MoneyType, TickMethod
+from tale.skills.skills import SkillType
 from tale.story_context import StoryContext
 from tale.story_manager import StoryManager, register, current, get
 from tale.zone import Zone
@@ -276,6 +277,14 @@ class TestLocations():
         mgr = StoryManager(make_story())
         assert mgr.set_exits("Nope", "Room", []) is False
 
+    def test_set_exits_self_loop_warns_instead_of_raising(self, capsys):
+        # regression: a self-loop exit raised LocationIntegrityError through
+        # the MCP tool; set_exits now catches it, warns and returns False.
+        mgr = StoryManager(make_story())
+        mgr.add_location({"name": "Room", "descr": "A room", "world_location": [0, 0, 0]}, "TestZone")
+        assert mgr.set_exits("TestZone", "Room", [{"direction": "north", "name": "Room"}]) is False
+        assert "warning" in capsys.readouterr().out
+
     def test_add_location_complex(self):
         mgr = StoryManager(make_story())
         ok, error = mgr.add_location({
@@ -456,6 +465,19 @@ class TestStoryProgression():
         assert mgr.story.config.startlocation_player == "TestZone.Cave"
         assert mgr.story.config.startlocation_wizard == "TestZone.Cave"
 
+    def test_set_start_location_warns_when_missing(self, capsys):
+        # regression: set_start_location silently accepted nonexistent
+        # locations; it now warns but still sets (the location may be
+        # created later, so this is not an error).
+        mgr = StoryManager(make_story())
+        mgr.set_start_location("TestZone", "Nowhere")
+        assert "warning" in capsys.readouterr().out
+        assert mgr.story.config.startlocation_player == "TestZone.Nowhere"
+        # an existing location sets without warning
+        mgr.add_location({"name": "Cave", "descr": "a cave"}, "TestZone")
+        mgr.set_start_location("TestZone", "Cave")
+        assert capsys.readouterr().out == ""
+
 
 class TestPersistence():
 
@@ -467,6 +489,23 @@ class TestPersistence():
         assert entrance is not None
         # the catalogue was loaded from the fixture
         assert len(mgr.story.catalogue.get_creatures()) >= 1
+
+    def test_load_missing_path_raises_clear_error(self):
+        # regression: loading a nonexistent path surfaced a cryptic KeyError
+        # ('name') because load_json silently returns {} for missing files;
+        # load now raises a clear ValueError and leaves the state untouched.
+        mgr = StoryManager(make_story())
+        with pytest.raises(ValueError, match="no saved story found"):
+            mgr.load("/tmp/definitely-not-a-story-xyz")
+        empty = tempfile.mkdtemp(prefix='llamatale_mgr_empty_')
+        try:
+            with pytest.raises(ValueError, match="no saved story found"):
+                mgr.load(empty)
+        finally:
+            shutil.rmtree(empty, ignore_errors=True)
+        # the failed loads did not touch the current state
+        assert mgr.get_config()["name"] == "Test Story"
+        assert mgr.list_zones()
 
     def test_save_absolute_path_allowed(self):
         # the MCP server routes saves through StoryManager, which allows
@@ -506,6 +545,31 @@ class TestPersistence():
             assert [l["name"].lower() for l in livings] == ["rat"]
         finally:
             shutil.rmtree(target, ignore_errors=True)
+
+    def test_save_load_roundtrip_preserves_npc_skills(self):
+        # regression: load_stats assigned the json module as skill values and
+        # keyed them by WeaponType instead of SkillType, so loaded npcs lost
+        # their skills and any save after load crashed on JSON serialization.
+        mgr = StoryManager(make_story())
+        mgr.add_location({"name": "Cave", "descr": "a cave"}, "TestZone")
+        mgr.add_creature({"name": "goblin", "type": "Mob", "level": 1})
+        assert mgr.spawn_npc("goblin", "TestZone", "Cave") is True
+        perception_before = mgr.story.world.get_npc("goblin").stats.skills.get(SkillType.PERCEPTION)
+        target = tempfile.mkdtemp(prefix='llamatale_mgr_save_')
+        target2 = tempfile.mkdtemp(prefix='llamatale_mgr_save2_')
+        try:
+            mgr.save(target)
+            mgr.load(target)
+            skills = mgr.story.world.get_npc("goblin").stats.skills
+            assert all(isinstance(k, SkillType) for k in skills), skills
+            assert all(isinstance(v, int) for v in skills.values()), skills
+            assert skills.get(SkillType.PERCEPTION) == perception_before
+            # a save after load must not crash on the loaded state
+            mgr.save(target2)
+            assert os.path.exists(os.path.join(target2, 'world.json'))
+        finally:
+            shutil.rmtree(target, ignore_errors=True)
+            shutil.rmtree(target2, ignore_errors=True)
 
     def test_save_load_roundtrip_preserves_traps(self):
         # regression: traps live in story_data["trap"] and save_locations didn't
@@ -1306,3 +1370,28 @@ class TestLiveMutations():
         mgr = self._seed()
         ok, err = mgr.npc_do("goblin", {})
         assert ok is False and "action" in err
+
+    def test_npc_do_take_missing_item(self):
+        # regression: npc_do take with an item that is not present returned
+        # success although nothing happened; it now returns a clear error.
+        mgr = self._seed()
+        ok, err = mgr.npc_do("goblin", {"action": "take", "item": "nonexistent sword"})
+        assert ok is False
+        assert "not found" in err
+        # taking an item that IS present still works
+        ok, err = mgr.npc_do("goblin", {"action": "take", "item": "torch"})
+        assert ok is True and err == ""
+
+    def test_npc_say_target_not_in_same_location(self):
+        # regression: npc_say with a target in another location returned
+        # success although the target never heard the message; it now
+        # returns a clear error (the docstring already requires the target
+        # to be in the same location).
+        mgr = self._seed()
+        ok, err = mgr.npc_say("goblin", "oi", target="orc")  # orc is in Hall, goblin in Cave
+        assert ok is False
+        assert "same location" in err
+        # a target in the same location still works
+        mgr.move_npc("orc", "TestZone", "Cave")
+        ok, err = mgr.npc_say("goblin", "oi", target="orc")
+        assert ok is True and err == ""

@@ -17,6 +17,7 @@ from tale.scenario import Beat, load_beats
 from tale.story import GameMode, MoneyType, TickMethod, StoryConfig
 from tale.combat import parse_combat_type
 from tale.story_context import StoryContext
+from tale.skills.skills import SkillType
 from tale.skills.weapon_type import WeaponType
 import json
 import re
@@ -597,7 +598,7 @@ def load_stats(json_stats: dict) -> Stats:
         json_skills = json_stats['skills'] # type: dict
         for skill in json_skills.keys():
             int_skill = int(skill)
-            stats.skills[WeaponType(int_skill)] = json
+            stats.skills.set(SkillType(int_skill), json_skills[skill])
     return stats
     
 def save_items(items: List[Item]) -> list[dict]:

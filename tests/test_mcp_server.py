@@ -680,6 +680,22 @@ class TestLiveMutationTools():
         success, error = tool_result(mcp, "npc_attack", {"name": "goblin", "target_name": "noone"})
         assert success is False and "not found" in error
 
+    def test_npc_attack_without_driver(self):
+        # regression: without a driver, npc_attack crashed with a raw
+        # AttributeError (mud_context.driver.prepare_combat_prompt on None);
+        # it now returns a clean error, and start_attack itself declines.
+        mud_context.driver = None
+        mgr = make_manager()
+        self._seed(mgr)
+        mcp = create_server(mgr)
+        success, error = tool_result(mcp, "npc_attack", {"name": "goblin", "target_name": "orc"})
+        assert success is False
+        assert "driver" in error
+        # the base-level guard declines cleanly instead of crashing
+        goblin = mgr.story.world.get_npc("goblin")
+        orc = mgr.story.world.get_npc("orc")
+        assert goblin.start_attack(orc) is None
+
     def test_set_npc_goal(self):
         mgr = make_manager()
         self._seed(mgr)

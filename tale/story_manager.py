@@ -19,7 +19,7 @@ import threading
 import weakref
 from typing import Optional
 
-from tale import pubsub
+from tale import pubsub, mud_context
 from tale.base import Item, Living, Location, Exit, Door
 from tale.combat import lethality_guidance, parse_combat_type
 from tale.effects import EffectRunner
@@ -488,6 +488,15 @@ class StoryManager:
         return exit in the opposite direction. This is also the format that
         ``save_locations``/``load_locations`` round-trip.
         """
+        try:
+            return self._set_exits(zone, name, exits)
+        except LocationIntegrityError as exc:
+            # e.g. a self-loop exit or a colliding exit alias: respond with a
+            # warning instead of raising through the MCP tool
+            print("warning: set_exits on '%s' in zone '%s' failed: %s" % (name, zone, exc))
+            return False
+
+    def _set_exits(self, zone: str, name: str, exits: list) -> bool:
         with self._lock:
             if self._zone(zone) is None:
                 return False
@@ -924,9 +933,13 @@ class StoryManager:
 
         Uses the location's stored name (case as created) so the driver's
         start-location lookup finds it after a save/load round-trip.
+        Warns (but still sets) when the location does not exist yet -- it may
+        be created later, so this is not treated as an error.
         """
         with self._lock:
             _zone_obj, location = self._zone_location(zone, name)
+            if location is None:
+                print("warning: start location '%s.%s' not found; setting it anyway" % (zone, name))
             location_name = location.name if location else name
             location = f"{zone}.{location_name}"
             self._story.config.startlocation_player = location
@@ -947,8 +960,13 @@ class StoryManager:
 
         Reads ``world.json``, ``story_config.json`` and (if present) ``llm_cache.json``
         from ``path`` and rebuilds the story's zones, locations, catalogue, live
-        NPCs/items and spawners in place.
+        NPCs/items and spawners in place. Raises ValueError with a clear message
+        when ``path`` does not contain a saved story (previously this surfaced
+        as a cryptic KeyError from the silent empty-dict load_json).
         """
+        if not (os.path.isfile(os.path.join(path, 'world.json'))
+                and os.path.isfile(os.path.join(path, 'story_config.json'))):
+            raise ValueError("no saved story found at '%s' (expected world.json and story_config.json)" % path)
         with self._lock:
             from tale.llm.dynamic_story import WorldInfo, Catalogue, load_authored_beats
             from tale.parse import parse_locations
@@ -1271,6 +1289,8 @@ class StoryManager:
                 living = self._find_living(target)
                 if living is None:
                     return False, f"target '{target}' not found"
+                if living.location is not npc.location:
+                    return False, f"target '{target}' is not in the same location as '{name}'"
                 npc.tell_others(text, target=living, evoke=False)
             else:
                 npc.tell_others(text, evoke=False)
@@ -1289,6 +1309,8 @@ class StoryManager:
             target = self._find_living(target_name)
             if target is None:
                 return False, f"target '{target_name}' not found"
+            if mud_context.driver is None:
+                return False, "combat requires a running driver (none is installed in this process)"
             npc.start_attack(target)
             return True, ""
 
@@ -1312,6 +1334,14 @@ class StoryManager:
                 return False, "action dict needs an 'action' field"
             if not response.action:
                 return False, "action dict needs an 'action' field"
+            if response.action == 'take':
+                # respond with a clear error instead of silently doing nothing
+                # when the item is nowhere to be found (mirrors the executor's
+                # own lookup: item or target, location only, not inventory)
+                item_name = response.item or response.target
+                if item_name and npc.search_item(item_name, include_inventory=False,
+                                                 include_location=True) is None:
+                    return False, f"item '{item_name}' not found in '{npc.location.name}'"
             npc._parse_action(response)
             return True, ""
 

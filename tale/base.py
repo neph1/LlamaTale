@@ -1523,6 +1523,12 @@ class Living(MudObject):
 
     def start_attack(self, defender: 'Living', target_body_part: wearable.WearLocation= None) -> combat.Combat:
         """Starts attacking the given living for one round."""
+        if mud_context.driver is None:
+            # combat narration and death handling need the driver; without one
+            # (driver-less processes such as the in-process MCP test server)
+            # attacking is not possible
+            self.tell("You can't attack right now.")
+            return None
         if self.stats.action_points < 1:
             self.tell("You are too tired to attack.")
             return
