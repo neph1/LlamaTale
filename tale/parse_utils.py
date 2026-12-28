@@ -2,7 +2,7 @@ import random
 from typing import List
 from tale import lang
 from tale import wearable
-from tale.base import Living, Location, Exit, Item, Stats, Weapon
+from tale.base import Living, Location, Exit, Item, Stats, Weapon, _limbo
 from tale.coord import Coord
 from tale.equip_npcs import equip_npc
 from tale.item_spawner import ItemSpawner
@@ -625,7 +625,7 @@ def save_locations(locations: List[Location]) -> dict:
     json_locations = []
     for location in locations:
         json_location = {}
-        json_location['name'] = location.name.capitalize()
+        json_location['name'] = location.name
         json_location['descr'] = location.description
         json_location['short_descr'] = location.short_description
         json_location['exits'] = []
@@ -638,7 +638,13 @@ def save_locations(locations: List[Location]) -> dict:
         exits = []
         for exit in location.exits.values():
             json_exit = {}
-            json_exit['name'] = exit.name.capitalize()
+            # the exit's own name is lowercased by MudObject; the pairing key
+            # on load is the target location's name, which preserves case
+            target = exit.target
+            if target is None or target is _limbo:
+                json_exit['name'] = exit._target_str or exit.name
+            else:
+                json_exit['name'] = target.name
             json_exit['short_descr'] = exit.short_description
             json_exit['long_descr'] = exit.description
             json_exit['direction'] = next(iter(exit.aliases)) if exit.aliases else '' # not pretty, but works

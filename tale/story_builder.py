@@ -194,7 +194,7 @@ class StoryBuilder(StoryBuilderBase):
         if len(exits) > 0:
             start_location.add_exits(exits)
 
-        start_location_name = ".".join([zone.name, start_location.name.capitalize()])
+        start_location_name = ".".join([zone.name, start_location.name])
 
         story.config.startlocation_player = start_location_name
         story.config.startlocation_wizard = start_location_name

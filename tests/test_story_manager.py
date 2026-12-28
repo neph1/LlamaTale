@@ -1,5 +1,6 @@
 """ Tests for the StoryManager modification layer (tale/story_manager.py). """
 
+import json
 import os
 import shutil
 import tempfile
@@ -526,10 +527,11 @@ class TestPersistence():
                 mgr.save(path)
 
     def test_save_load_roundtrip_keeps_npc_in_location(self):
-        # regression: save_locations capitalizes location names while the
-        # npc's saved 'location' keeps its original case; the load-time
-        # placement lookup must be case-insensitive or the npc ends up in
-        # Limbo instead of its saved location.
+        # regression: the npc's saved 'location' keeps its original case while
+        # older saves capitalized location names; the load-time placement
+        # lookup must be case-insensitive or the npc ends up in Limbo instead
+        # of its saved location. (Saves now preserve name case; the
+        # case-insensitive lookup remains for saves written by older versions.)
         mgr = StoryManager(make_story())
         mgr.add_location({"name": "The Salted Eel", "descr": "a tavern"}, "TestZone")
         mgr.add_creature({"name": "rat", "type": "Mob", "level": 1})
@@ -621,6 +623,39 @@ class TestPersistence():
             forest = mgr.story.get_location("Wilds", "Forest")
             assert cave.exits["east"].target == forest
             assert forest.exits["west"].target == cave
+        finally:
+            shutil.rmtree(target, ignore_errors=True)
+
+
+    def test_save_load_roundtrip_preserves_name_case(self):
+        # regression: save_locations wrote location and exit names through
+        # str.capitalize(), which lowercases every letter after the first
+        # ("The Salted Eel" -> "The salted eel"). Location names preserve
+        # case by design (Location.__init__ restores it after MudObject
+        # lowercases names), so saves must preserve it too.
+        mgr = StoryManager(make_story())
+        mgr.add_location({"name": "The Salted Eel", "descr": "a tavern"}, "TestZone")
+        mgr.add_location({"name": "Mossy Dell", "descr": "a dell"}, "TestZone")
+        assert mgr.set_exits("TestZone", "The Salted Eel", [{"direction": "east", "name": "Mossy Dell"}])
+        mgr.add_creature({"name": "barkeep", "type": "Npc", "gender": "f", "level": 2})
+        assert mgr.spawn_npc("barkeep", "TestZone", "The Salted Eel")
+        target = tempfile.mkdtemp(prefix='llamatale_mgr_save_')
+        try:
+            mgr.save(target)
+            with open(os.path.join(target, 'world.json')) as fp:
+                world = json.load(fp)
+            locs = {l['name']: l for l in world['zones']['TestZone']['locations']}
+            assert set(locs) == {"The Salted Eel", "Mossy Dell"}
+            exit_names = {e['name'] for l in locs.values() for e in l['exits']}
+            assert exit_names == {"The Salted Eel", "Mossy Dell"}
+            mgr.load(target)
+            tavern = mgr.story.get_location("TestZone", "The Salted Eel")
+            dell = mgr.story.get_location("TestZone", "Mossy Dell")
+            assert tavern is not None and dell is not None
+            assert tavern.exits["east"].target == dell
+            assert dell.exits["west"].target == tavern
+            npc = mgr.story.world.get_npc("barkeep")
+            assert npc.location == tavern
         finally:
             shutil.rmtree(target, ignore_errors=True)
 
