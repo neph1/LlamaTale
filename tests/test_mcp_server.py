@@ -732,6 +732,14 @@ class TestValidationFeedback():
         assert success is False
         assert "name" in error
 
+    def test_add_zone_missing_description(self):
+        # the tool docstring declares description required; validation must
+        # enforce it instead of silently building a zone without one
+        mcp = create_server(make_manager())
+        success, error = tool_result(mcp, "add_zone", {"zone": {"name": "Z2"}})
+        assert success is False
+        assert "description" in error
+
     def test_add_zone_duplicate(self):
         mcp = create_server(make_manager())
         success, error = tool_result(mcp, "add_zone", {"zone": {"name": "TestZone", "description": "d"}})

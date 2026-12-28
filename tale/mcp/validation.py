@@ -43,6 +43,9 @@ def validate_zone(zone: dict) -> Tuple[Optional[Zone], Optional[str]]:
     error = _require_name(zone, "zone")
     if error:
         return None, error
+    description = zone.get("description")
+    if not isinstance(description, str) or not description.strip():
+        return None, "missing required field 'description' (a non-empty string) for zone"
     try:
         z = Zone.from_json(zone)
     except Exception as exc:
