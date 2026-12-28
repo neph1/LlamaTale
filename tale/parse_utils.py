@@ -647,8 +647,17 @@ def save_locations(locations: List[Location]) -> dict:
         trap = location.story_data.get('trap')
         if trap:
             json_location['trap'] = trap
+        from tale.dungeon.DungeonEntrance import DungeonEntrance  # deferred: avoids a circular import at module load
         exits = []
+        seen = set()
         for exit in location.exits.values():
+            # location.exits maps every alias of an exit to the same object;
+            # dedup by identity so each distinct exit is written exactly once.
+            # (Deduping by target name collapsed distinct exits sharing a
+            # target, e.g. two direction-named exits to the same location.)
+            if id(exit) in seen:
+                continue
+            seen.add(id(exit))
             json_exit = {}
             # the exit's own name is lowercased by MudObject; the pairing key
             # on load is the target location's name, which preserves case
@@ -659,12 +668,24 @@ def save_locations(locations: List[Location]) -> dict:
                 json_exit['name'] = target.name
             json_exit['short_descr'] = exit.short_description
             json_exit['long_descr'] = exit.description
-            json_exit['direction'] = next(iter(exit.aliases)) if exit.aliases else '' # not pretty, but works
+            if exit.aliases:
+                json_exit['direction'] = next(iter(exit.aliases))
+            elif target is not None and target is not _limbo and exit.name == target.name.lower():
+                # named after the target location; the direction is unknown
+                json_exit['direction'] = ''
+            else:
+                # named by direction (no aliases): the name IS the direction,
+                # and serializing '' here would silently lose it on load
+                json_exit['direction'] = exit.name
+            if isinstance(exit, DungeonEntrance):
+                # the load side rebuilds DungeonEntrance exits from this type
+                # marker; without it they load back as plain exits
+                json_exit['type'] = 'DungeonEntrance'
             trap = exit.story_data.get('trap')
             if trap:
                 json_exit['trap'] = trap
             exits.append(json_exit)
-        json_location['exits'] = list({exit['name']: exit for exit in exits}.values())
+        json_location['exits'] = exits
         json_location['items'] = save_items(location.items)
         json_locations.append(json_location)
     return json_locations

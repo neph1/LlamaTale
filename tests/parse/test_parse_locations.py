@@ -85,3 +85,75 @@ class TestParseLocations():
         _zones, locations, temp_exits = parse_locations.parse_zone_locations(zone_json)
         with pytest.raises(ValueError, match="has no reverse exit"):
             parse_locations.connect_zone_exits(locations, temp_exits)
+
+
+class TestExitSaveLoadFidelity():
+    """Round-trip tests for exit serialization:
+    save_locations -> parse_zone_locations + connect_zone_exits."""
+
+    def _roundtrip(self, locations):
+        from tale.base import Location  # noqa: F401
+        saved = parse_utils.save_locations(locations)
+        zone_json = _zone_json("Z", saved)
+        zones, locs, temp_exits = parse_locations.parse_zone_locations(zone_json)
+        parse_locations.connect_zone_exits(locs, temp_exits)
+        return zones["Z"]
+
+    def test_direction_named_exit_keeps_direction(self):
+        # regression: direction-named exits (no aliases) serialized direction
+        # '' and loaded back named after the target, silently losing the
+        # direction ("go east" stopped working after a save/load cycle)
+        from tale.base import Exit, Location
+        a = Location("A", "a")
+        b = Location("B", "b")
+        a.add_exits([Exit(directions="east", target_location=b, short_descr="e")])
+        b.add_exits([Exit(directions="west", target_location=a, short_descr="w")])
+        zone = self._roundtrip([a, b])
+        a2 = zone.get_location("A")
+        assert "east" in a2.exits
+        assert a2.exits["east"].target.name == "B"
+
+    def test_two_direction_named_exits_to_same_target_both_survive(self):
+        # regression: the save deduped exits by target name, collapsing
+        # distinct exits that share a target into one
+        from tale.base import Exit, Location
+        a = Location("A", "a")
+        b = Location("B", "b")
+        a.add_exits([Exit(directions="east", target_location=b, short_descr="e"),
+                     Exit(directions="northeast", target_location=b, short_descr="ne")])
+        b.add_exits([Exit(directions="west", target_location=a, short_descr="w"),
+                     Exit(directions="southwest", target_location=a, short_descr="sw")])
+        zone = self._roundtrip([a, b])
+        a2 = zone.get_location("A")
+        distinct = set(a2.exits.values())
+        assert len(distinct) == 2
+        assert "east" in a2.exits and "northeast" in a2.exits
+        assert all(e.target.name == "B" for e in distinct)
+
+    def test_dungeon_entrance_type_roundtrips(self):
+        # regression: save_locations never wrote the exit type, so a
+        # DungeonEntrance loaded back as a plain Exit (no dungeon building)
+        from tale.base import Exit, Location
+        a = Location("A", "a")
+        b = Location("B", "b")
+        a.add_exits([DungeonEntrance(directions=["cave", "down"], target_location=b, short_descr="d")])
+        b.add_exits([Exit(directions=["a", "up"], target_location=a, short_descr="u")])
+        zone = self._roundtrip([a, b])
+        a2 = zone.get_location("A")
+        down = [e for e in set(a2.exits.values()) if e.target.name == "B"]
+        assert len(down) == 1
+        assert isinstance(down[0], DungeonEntrance)
+
+    def test_target_named_exit_still_roundtrips(self):
+        # the set_exits convention (named after the target, direction as
+        # alias) must keep working unchanged
+        from tale.base import Exit, Location
+        a = Location("A", "a")
+        b = Location("B", "b")
+        a.add_exits([Exit(directions=["B", "east"], target_location=b, short_descr="e")])
+        b.add_exits([Exit(directions=["A", "west"], target_location=a, short_descr="w")])
+        zone = self._roundtrip([a, b])
+        a2 = zone.get_location("A")
+        b2 = zone.get_location("B")
+        assert "east" in a2.exits and a2.exits["east"].target is b2
+        assert "west" in b2.exits and b2.exits["west"].target is a2
