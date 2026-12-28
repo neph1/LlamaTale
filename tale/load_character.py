@@ -64,6 +64,8 @@ class CharacterV2():
         self.money = money
         self.hp = hp
         self.avatar = avatar
+        self.generateImage = None
+        self.imagePrompt = ''
         self.wearing = wearing
         self.wielding = wielding
         self.items = items
@@ -93,6 +95,8 @@ class CharacterV2():
         self.hp = json.get('hp', 10)
         self.aliases = json.get('aliases', [])
         self.avatar = json.get('avatar', '')
+        self.generateImage = json.get('generateImage')
+        self.imagePrompt = json.get('imagePrompt', '')
         self.wearing = json.get('wearing', '')
         self.wielding = json.get('wielding', '')
         self.items = json.get('items', [])

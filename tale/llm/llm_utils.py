@@ -73,6 +73,7 @@ class LlmUtil():
         else:
             self.io_util = IoUtil(config=llm_config.params, backend_config=backend_config)
         self.stream = backend_config['STREAM']
+        self.io_util.image_gen_enabled = False
         self.connection = None # type: PlayerConnection
         self._image_gen = None # type: ImageGeneratorBase
         self.__story_context = ''
@@ -165,8 +166,10 @@ class LlmUtil():
                                                                        world_info=self.__world_info,
                                                                        world_mood=self.__story.config.world_mood,
                                                                        key_words=keywords))
-        if not character.avatar and self.__story.config.image_gen:
-            self.generate_image(character.name, f"{character.description}. Wearing: {','.join(character.wearing)}. Holding: {character.wielding}" )
+        if (not character.avatar and self.__story.config.image_gen
+                and getattr(character, 'generateImage', None) is not False):
+            self.generate_image(character.name, f"{character.description}. Wearing: {','.join(character.wearing)}. Holding: {character.wielding}",
+                                image_prompt=getattr(character, 'imagePrompt', ''))
         return character
     
     def get_neighbor_or_generate_zone(self, current_zone: Zone, current_location: Location, target_location: Location) -> Zone:
@@ -222,9 +225,19 @@ class LlmUtil():
                     exit_index = location_result.exits.index(exit_to_replace)
                     location_result.exits[exit_index] = dungeon_entrance
         
-        if not location.avatar and self.__story.config.image_gen:
-            self.generate_image(location.name, location.description)
+        self._generate_location_images(location)
         return location_result, spawner
+
+    def _generate_location_images(self, location: Location) -> None:
+        if location is None or not self.__story or not self.__story.config.image_gen:
+            return
+        if not location.avatar and getattr(location, 'generateImage', None) is not False:
+            self.generate_image(location.name, location.description,
+                                image_prompt=getattr(location, 'imagePrompt', ''))
+        for item in location.items:
+            if not item.avatar and getattr(item, 'generateImage', None) is True:
+                self.generate_image(item.name, item.description, target=item,
+                                    image_prompt=getattr(item, 'imagePrompt', ''))
                     
      
     def perform_idle_action(self, character_name: str, location: Location, character_card: CharacterCard, sentiments: dict = {}, last_action: str = '', event_history: str = '') -> list:
@@ -246,10 +259,13 @@ class LlmUtil():
         return self._story_building.generate_story_background(world_mood, world_info, story_type)
     
     def generate_start_location(self, location: Location, zone_info: dict, story_type: str, story_context: str, world_info: str, world_mood: int = 0, world_items: dict = {}) -> LocationResponse:
-        return self._world_building.generate_start_location(location, zone_info, WorldGenerationContext(story_context=story_context, 
-                                                                                                        story_type=story_type, 
-                                                                                                        world_info=world_info, 
+        result = self._world_building.generate_start_location(location, zone_info, WorldGenerationContext(story_context=story_context,
+                                                                                                        story_type=story_type,
+                                                                                                        world_info=world_info,
                                                                                                         world_mood=world_mood), world_items=world_items)
+        if result.valid:
+            self._generate_location_images(location)
+        return result
         
     def generate_start_zone(self, location_desc: str, story_type: str, story_context: str, world_info: dict) -> Zone:
         world_generation_context = WorldGenerationContext(story_context=story_context, story_type=story_type, world_info=world_info, world_mood=world_info['world_mood'])
@@ -310,10 +326,13 @@ class LlmUtil():
                                                                context=self._get_world_context())
 
     # visible for testing
-    def generate_image(self, name: str, description: dict = '', save_path: str = "./resources", copy_file: bool = True, target: MudObject = None, id: str = None) -> bool:
+    def generate_image(self, name: str, description: dict = '', save_path: str = "./resources", copy_file: bool = True, target: MudObject = None, id: str = None, image_prompt: str = '') -> bool:
+        if self.__story is not None and not self.__story.config.image_gen:
+            return False
         if not self._image_gen:
             return False
         image_name = name.lower().replace(' ', '_')
+        prompt = image_prompt or description
         if self._image_gen.generate_in_background:
 
             def on_complete():
@@ -324,9 +343,9 @@ class LlmUtil():
                  if target:
                     target.avatar = image_name + '.jpg'
             #on_complete = lambda : self.connection.io.send_data('{"data":"result", "id":"image"}'.format(result=image_name, image=name)) if self.connection else None;copy_single_image('./', image_name + '.jpg') if copy_file else None;target.avatar = name + '.jpg' if target else None
-            return self._image_gen.generate_background(prompt=description, save_path=save_path , image_name=image_name, on_complete=on_complete)
+            return self._image_gen.generate_background(prompt=prompt, save_path=save_path , image_name=image_name, on_complete=on_complete)
         else:
-            result = self._image_gen.generate_image(prompt=description, save_path=save_path , image_name=image_name)
+            result = self._image_gen.generate_image(prompt=prompt, save_path=save_path , image_name=image_name)
             if result and copy_file:
                 copy_single_image('./', image_name + '.jpg')
             if result and target:
@@ -390,6 +409,10 @@ class LlmUtil():
         self.__story_context = story.config.context
         self.__story_type = story.config.type
         self.__world_info = story.config.world_info
+        image_gen_enabled = bool(story.config.image_gen)
+        self.io_util.image_gen_enabled = image_gen_enabled
+        self._character.io_util.image_gen_enabled = image_gen_enabled
+        self._world_building.io_util.image_gen_enabled = image_gen_enabled
         if story.config.image_gen:
             self._init_image_gen(story.config.image_gen)
 

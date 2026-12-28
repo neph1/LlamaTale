@@ -46,6 +46,8 @@ class LocationResponse():
                     description = exit_location_name
                 location_to_build.description = description
 
+            location_to_build.generateImage = getattr(model, 'generateImage', None)
+            location_to_build.imagePrompt = getattr(model, 'imagePrompt', '')
             if model.indoors:
                 location_to_build.indoors = True
 

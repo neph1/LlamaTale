@@ -64,6 +64,10 @@ def load_item(item: dict):
         # a "trap": {...} block attaches a trap to any item (validated, rejects malformed traps)
         from tale.traps import attach, trap_from_dict
         attach(new_item, trap_from_dict(trap_data, obj=new_item))
+    if 'generateImage' in item:
+        new_item.generateImage = item.get('generateImage')
+    if 'imagePrompt' in item:
+        new_item.imagePrompt = item.get('imagePrompt', '')
     return new_item
 
 def _init_money(item: dict):
