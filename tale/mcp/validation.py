@@ -70,6 +70,14 @@ def validate_location(location: dict) -> Tuple[Optional[Location], Optional[str]
         if world_location:
             loc.world_location = Coord(world_location[0], world_location[1], world_location[2])
         loc.built = location.get("built", True)
+        indoors = location.get("indoors")
+        if indoors is not None:
+            if isinstance(indoors, bool):
+                loc.indoors = indoors
+            elif isinstance(indoors, str) and indoors.strip().lower() in ("true", "false"):
+                loc.indoors = indoors.strip().lower() == "true"
+            else:
+                raise ValueError("indoors must be a boolean or a 'true'/'false' string")
         for item in location.get("items", []):
             item = validate_item(item)
             if isinstance(item, dict):

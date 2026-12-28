@@ -153,7 +153,8 @@ def create_server(manager: StoryManager, port: int = DEFAULT_MCP_PORT) -> FastMC
     def add_location(location: dict, zone: str = '') -> dict:
         """Add a location (given as a dict) to a zone. The dict needs at least a
         ``name`` and optionally ``descr``, ``short_descr``, ``world_location``
-        (x, y, z coordinates in a 3-tuple) and ``items``. 
+        (x, y, z coordinates in a 3-tuple), ``indoors`` (bool or "true"/"false")
+        and ``items``. 
         Template: {"name": "", "description":"", "exits":[], "items":[], "npcs":[], "indoors":"true or false"}
         Returns {"success": bool, "error": str}: success is True when the
         location was added; error describes what went wrong otherwise (e.g. a

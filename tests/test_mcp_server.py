@@ -316,6 +316,31 @@ class TestLocationTools():
         assert error == ""
         assert mgr.story.get_location("TestZone", "Room") is not None
 
+    def test_add_location_indoors(self):
+        # regression: the documented "indoors" field was silently ignored
+        mgr = make_manager()
+        mcp = create_server(mgr)
+        success, error = tool_result(mcp, "add_location", {
+            "location": {"name": "Tavern", "descr": "A tavern", "indoors": True},
+            "zone": "TestZone",
+        })
+        assert success is True, error
+        assert mgr.story.get_location("TestZone", "Tavern").indoors is True
+        # the string form is accepted too
+        success, error = tool_result(mcp, "add_location", {
+            "location": {"name": "Cave", "descr": "A cave", "indoors": "false"},
+            "zone": "TestZone",
+        })
+        assert success is True, error
+        assert mgr.story.get_location("TestZone", "Cave").indoors is False
+        # invalid values are rejected with a clear error
+        success, error = tool_result(mcp, "add_location", {
+            "location": {"name": "Shed", "descr": "A shed", "indoors": "yes"},
+            "zone": "TestZone",
+        })
+        assert success is False
+        assert "indoors" in error
+
     def test_get_location(self):
         mgr = make_manager()
         mcp = create_server(mgr)
