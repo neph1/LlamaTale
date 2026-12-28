@@ -50,9 +50,19 @@ outside.generated = True
 
 dungeon_start = Location("Cave Entrance", "A dark and foreboding entrance to the ice caves.")
 
+# A proper exit pair so the story save/load round-trip can represent it: the
+# cellar has the DungeonEntrance down into the caves, and the cave entrance has
+# a return exit back up to the cellar. Previously the same DungeonEntrance
+# object was bound to both locations while always targeting dungeon_start,
+# which made the exit self-referencing on one end and missing a reverse exit
+# on the other -- and dungeon_start was missing from all_locations below, so
+# it was never saved at all. The save therefore could not be loaded back.
+# (At runtime the driver re-points the DungeonEntrance at the generated dungeon
+# on first use, so the placeholder target is only used before that.)
 dungeon_entrance = DungeonEntrance(["cave", "down"], dungeon_start, "A dark stairway leads down into the ice caves beneath The Prancing Llama.", "")
-dungeon_start.add_exits([dungeon_entrance])
 cellar.add_exits([dungeon_entrance])
+dungeon_start.add_exits([Exit(["cellar", "up"], target_location=cellar,
+                              short_descr="A stairway leads back up into the cellar of The Prancing Llama.")])
 
 main_hall.init_inventory([shanda, elid_gald])
 
@@ -82,7 +92,7 @@ note = Note(name='sealed note', short_descr='A note with a wax seal')
 note.text = quest.reason
 entrance.init_inventory([note])
 
-all_locations = [main_hall, bar, kitchen, hearth, entrance, outside, cellar]
+all_locations = [main_hall, bar, kitchen, hearth, entrance, outside, cellar, dungeon_start]
 
 def _generate_character():
     # select 5 random verbs from VERBS
