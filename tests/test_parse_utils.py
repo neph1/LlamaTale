@@ -10,7 +10,7 @@ from tale.items.basic import Boxlike, Drink, Food, Health
 from tale.mob_spawner import MobSpawner
 from tale.llm.responses.ActionResponse import ActionResponse
 from tale.llm.schemas import ActionSchema
-from tale.npc_defs import StationaryNpc, Trader
+from tale.npc_defs import StationaryMob, StationaryNpc, Trader
 from tale.races import BodyType
 from tale.story import GameMode, MoneyType
 from tale.skills.weapon_type import WeaponType
@@ -470,6 +470,44 @@ class TestLoadNpcs:
         assert(loaded.action_history == ['Kobbo waved'])
         assert(loaded.goal == 'guard the grotto')
         assert(loaded.planned_actions == [])
+
+    def test_save_load_roundtrip_preserves_npc_types(self):
+        # regression: save_npcs wrote inverted types (StationaryNpc -> 'Mob',
+        # StationaryMob -> 'Npc') and no type at all for Traders, so one
+        # save/load cycle reclassified every npc; personality and age were
+        # then dropped because only the 'Npc' load branch reads them.
+        # (names here are capitalize()-neutral; name mangling is covered by
+        # test_save_load_roundtrip_preserves_names)
+        locations = {'Royal grotto': Location('Royal grotto', 'A small grotto')}
+        npc = StationaryNpc(name='Kobbo', gender='m', age=42, personality='proud',
+                            race='kobold', title='Kobbo the King', descr='A kobold',
+                            short_descr='A kobold')
+        npc.location = locations['Royal grotto']
+        mob = StationaryMob(name='Rat', gender='m', race='rat', descr='A rat',
+                            short_descr='A rat')
+        mob.location = locations['Royal grotto']
+        trader = Trader(name='Rosa', gender='f', age=45, personality='warm',
+                        occupation='bartender', race='human', title='Inn keeper',
+                        descr='An inn keeper', short_descr='An inn keeper')
+        trader.location = locations['Royal grotto']
+
+        saved = parse_utils.save_npcs([npc, mob, trader])
+        assert saved['kobbo']['type'] == 'Npc'
+        assert saved['rat']['type'] == 'Mob'
+        assert saved['rosa']['type'] == 'Npc'
+
+        loaded = parse_utils.load_npcs(list(saved.values()), locations=locations)
+        loaded_npc = loaded['Kobbo']
+        assert isinstance(loaded_npc, StationaryNpc)
+        assert loaded_npc.age == 42
+        assert loaded_npc.personality == 'proud'
+        loaded_mob = loaded['Rat']
+        assert isinstance(loaded_mob, StationaryMob)
+        assert not isinstance(loaded_mob, StationaryNpc)
+        loaded_trader = loaded['Rosa']
+        assert isinstance(loaded_trader, Trader)
+        assert loaded_trader.age == 45
+        assert loaded_trader.personality == 'warm'
 
     def test_load_npcs_generated(self):
         npcs_string = '{"npcs": [{"name": "Rosewood Fairy", "sentiment": "friendly", "race": "Fae", "gender": "female", "level": 5, "description": "A delicate creature with wings as soft as rose petals, offering quests and guidance.", "occupation":"healer"}]}'

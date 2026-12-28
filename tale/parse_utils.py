@@ -521,10 +521,12 @@ def save_npcs(creatures: list) -> dict:
         stored_npc['items'] = save_items(npc.inventory)
 
         if isinstance(npc, StationaryMob):
-            stored_npc['type'] = 'Npc'
-            
-        elif isinstance(npc, StationaryNpc):
             stored_npc['type'] = 'Mob'
+        elif isinstance(npc, LivingNpc):
+            # StationaryNpc, Trader/Shopkeeper and other LivingNpc subclasses
+            # all load back through the 'Npc' branch of load_npc (traders are
+            # re-identified by their occupation there)
+            stored_npc['type'] = 'Npc'
         if npc.stats:
             stored_npc['race'] = npc.stats.race
             stored_npc['gender'] = lang.gender_string(npc.gender)
