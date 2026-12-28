@@ -1182,6 +1182,17 @@ class TestLiveMutations():
         ok, err = mgr.move_npc("goblin", "TestZone", "Nope")
         assert ok is False and "not found" in err
 
+    def test_move_npc_without_driver_config(self):
+        # regression: in a driver-less process (the in-process MCP test app)
+        # mud_context.config is None, and moving an npc into a location with
+        # exits crashed in Location.look() on config.show_exits_in_look.
+        mud_context.config = None
+        mud_context.driver = None
+        mgr = self._seed()
+        ok, err = mgr.move_npc("goblin", "TestZone", "Hall")
+        assert ok is True and err == ""
+        assert mgr.story.world.get_npc("goblin").location.name == "Hall"
+
     def test_npc_say(self):
         mgr = self._seed()
         ok, err = mgr.npc_say("goblin", "Halt, traveller!")
