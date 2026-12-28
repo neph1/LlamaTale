@@ -933,9 +933,13 @@ class StoryManager:
 
         Uses the location's stored name (case as created) so the driver's
         start-location lookup finds it after a save/load round-trip.
+        Warns (but still sets) when the location does not exist yet -- it may
+        be created later, so this is not treated as an error.
         """
         with self._lock:
             _zone_obj, location = self._zone_location(zone, name)
+            if location is None:
+                print("warning: start location '%s.%s' not found; setting it anyway" % (zone, name))
             location_name = location.name if location else name
             location = f"{zone}.{location_name}"
             self._story.config.startlocation_player = location

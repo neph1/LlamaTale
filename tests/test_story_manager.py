@@ -465,6 +465,19 @@ class TestStoryProgression():
         assert mgr.story.config.startlocation_player == "TestZone.Cave"
         assert mgr.story.config.startlocation_wizard == "TestZone.Cave"
 
+    def test_set_start_location_warns_when_missing(self, capsys):
+        # regression: set_start_location silently accepted nonexistent
+        # locations; it now warns but still sets (the location may be
+        # created later, so this is not an error).
+        mgr = StoryManager(make_story())
+        mgr.set_start_location("TestZone", "Nowhere")
+        assert "warning" in capsys.readouterr().out
+        assert mgr.story.config.startlocation_player == "TestZone.Nowhere"
+        # an existing location sets without warning
+        mgr.add_location({"name": "Cave", "descr": "a cave"}, "TestZone")
+        mgr.set_start_location("TestZone", "Cave")
+        assert capsys.readouterr().out == ""
+
 
 class TestPersistence():
 
