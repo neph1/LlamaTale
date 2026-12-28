@@ -923,7 +923,12 @@ class StoryManager:
 
     def get_world_map(self) -> dict:
         """{zone_name: {location_name: {indoors, npc_count, item_count,
-        exits:[directions]}}} - a compact map of the whole world."""
+        exits:[directions]}}} - a compact map of the whole world.
+
+        Exits are listed once per exit by their direction aliases (an exit
+        whose only direction is its name lists that name); previously the raw
+        exits-dict keys were listed, which included the target-name alias of
+        every exit alongside its direction."""
         result = {}
         for zone_name, zone in self._story._zones.items():
             locations = {}
@@ -932,7 +937,9 @@ class StoryManager:
                     "indoors": location.indoors,
                     "npc_count": len(location.livings),
                     "item_count": len(location.items),
-                    "exits": sorted(location.exits.keys()),
+                    "exits": sorted({direction
+                                     for exit in set(location.exits.values())
+                                     for direction in (exit.aliases or {exit.name})}),
                 }
             result[zone_name] = locations
         return result

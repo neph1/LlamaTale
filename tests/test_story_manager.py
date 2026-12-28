@@ -1096,9 +1096,10 @@ class TestLiveState():
         mgr.add_location({"name": "Hall", "descr": "A hall", "world_location": [1, 0, 0]}, "TestZone")
         mgr.set_exits("TestZone", "Room", [{"direction": "north", "name": "Hall"}])
         world_map = mgr.get_world_map()
-        # an exit is keyed by the direction *and* the target name (an alias),
-        # and the map sorts the keys
-        assert world_map["TestZone"]["Room"]["exits"] == ["hall", "north"]
+        # exits are listed once per exit by direction; the target-name alias
+        # of the exit is no longer repeated alongside it
+        assert world_map["TestZone"]["Room"]["exits"] == ["north"]
+        assert world_map["TestZone"]["Hall"]["exits"] == ["south"]
 
 
 class TestEventPolling():
