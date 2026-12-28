@@ -452,10 +452,16 @@ class StoryManager:
             if error:
                 return False, error
             npcs = []
+            seen = set()
             for npc_dict in location.get('npcs', []):
                 npc, npc_error = validate_npc(npc_dict, world_items=self._story.catalogue.get_items())
                 if npc_error:
                     return False, npc_error
+                # live NPCs are keyed by name; refuse duplicates up front so a
+                # failed call adds nothing (same ghost-NPC class as spawn_npc)
+                if npc.name in seen or self.get_npc(npc.name):
+                    return False, f"a live npc named '{npc.name}' already exists"
+                seen.add(npc.name)
                 npcs.append(npc)
             if zone and self._zone(zone) is None:
                 return False, f"zone '{zone}' not found"
@@ -466,7 +472,8 @@ class StoryManager:
                 self._story.world.add_npc(npc)
             if location.get('exits'):
                 zone_name = zone or next(iter(self._story._zones), '')
-                self.set_exits(zone_name, loc.name, location['exits'])
+                if not self.set_exits(zone_name, loc.name, location['exits']):
+                    return False, f"failed to bind exits for location '{loc.name}'"
             self._subscribe_events()   # subscribe to the new location's wiretap
             return True, ""
 
@@ -875,7 +882,9 @@ class StoryManager:
             "short_descr": location.short_description,
             "indoors": location.indoors,
             "world_location": list(world_location.as_tuple()) if world_location else [0, 0, 0],
-            "exits": {direction: exit.target.name for direction, exit in location.exits.items()},
+            "exits": {direction: exit.target.name
+                      for exit in set(location.exits.values())
+                      for direction in (exit.aliases or {exit.name})},
             "livings": livings,
             "items": items,
             "neighbors": neighbor_info,

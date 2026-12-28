@@ -88,10 +88,15 @@ def validate_location(location: dict) -> Tuple[Optional[Location], Optional[str]
         if concealment is not None:
             from tale import stealth
             loc.concealment = stealth.clamp_concealment(concealment)
-        for item in location.get("items", []):
-            item = validate_item(item)
-            if isinstance(item, dict):
-                loc.insert(load_item(item), None)
+        for item_dict in location.get("items", []):
+            if isinstance(item_dict, str):
+                # LLM-generated location dicts often list plain item names;
+                # normalize them like LocationResponse._add_items does
+                item_dict = {"name": item_dict, "type": "Other"}
+            item_obj, item_error = validate_item(item_dict)
+            if item_error:
+                return None, item_error
+            loc.insert(item_obj, None)
     except Exception as exc:
         return None, f"failed to build Location: {exc}"
     return loc, None

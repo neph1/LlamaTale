@@ -253,6 +253,59 @@ class TestLocations():
         assert cave.exits["east"].target == hall
         assert hall.exits["west"].target == cave
 
+    def test_add_location_places_items(self):
+        # regression: validate_location assigned validate_item's (obj, error)
+        # tuple to `item` and then checked isinstance(item, dict) -- never
+        # true -- so items in an add_location dict were silently dropped.
+        mgr = StoryManager(make_story())
+        ok, error = mgr.add_location({
+            "name": "Shop", "descr": "a shop",
+            "items": [{"name": "seed packet", "type": "Item", "value": 1}],
+        }, "TestZone")
+        assert ok is True, error
+        info = mgr.get_location_live("TestZone", "Shop")
+        assert [i["name"] for i in info["items"]] == ["seed packet"]
+        # a malformed item fails the call instead of being silently skipped
+        ok, error = mgr.add_location({"name": "Bad", "items": [{"type": "Item"}]}, "TestZone")
+        assert ok is False
+        assert "name" in error
+        assert mgr.story.get_location("TestZone", "Bad") is None
+
+    def test_add_location_rejects_duplicate_npc_names(self):
+        # regression: add_location ignored world.add_npc's duplicate refusal --
+        # the same ghost-NPC bug class fixed in spawn_npc -- so a name
+        # colliding with an existing world NPC (or repeated within one call)
+        # produced an unregistered ghost.
+        mgr = StoryManager(make_story())
+        mgr.add_creature({"name": "goblin", "type": "Mob", "gender": "m", "level": 1})
+        mgr.add_location({"name": "Cave", "descr": "a cave"}, "TestZone")
+        assert mgr.spawn_npc("goblin", "TestZone", "Cave") is True
+        # collides with an existing world NPC: refused, nothing added
+        ok, error = mgr.add_location({"name": "Hall", "descr": "a hall",
+                                      "npcs": [{"name": "goblin", "type": "Mob", "gender": "m", "level": 1}]},
+                                     "TestZone")
+        assert ok is False
+        assert "goblin" in error
+        assert mgr.story.get_location("TestZone", "Hall") is None
+        # duplicate names within one call: refused, nothing added
+        ok, error = mgr.add_location({"name": "Hall", "descr": "a hall",
+                                      "npcs": [{"name": "orc", "type": "Mob", "gender": "m", "level": 1},
+                                               {"name": "orc", "type": "Mob", "gender": "m", "level": 1}]},
+                                     "TestZone")
+        assert ok is False
+        assert "orc" in error
+        assert mgr.story.get_location("TestZone", "Hall") is None
+
+    def test_add_location_propagates_exit_failure(self):
+        # regression: add_location ignored set_exits' return, so a failed exit
+        # binding (e.g. a self-loop, which raises LocationIntegrityError) still
+        # reported success.
+        mgr = StoryManager(make_story())
+        ok, error = mgr.add_location({"name": "Room", "descr": "a room",
+                                      "exits": [{"direction": "east", "name": "Room"}]}, "TestZone")
+        assert ok is False
+        assert "exits" in error
+
     def test_get_location(self):
         mgr = StoryManager(make_story())
         mgr.add_location({"name": "Room", "descr": "A room", "world_location": [1, 2, 3]}, "TestZone")
@@ -324,6 +377,9 @@ class TestLocations():
         assert loc is not None
         assert loc.description == "A massive oak with gnarled roots that seem to pulse with ancient energy."
         assert loc.world_location.as_tuple() == (1, 2, 3)
+        # string items are normalized and actually placed (previously they were
+        # silently dropped and this test never asserted they landed)
+        assert [i.name for i in loc.items] == ["ancient_key"]
 
 
 class TestCatalogue():
@@ -1036,6 +1092,17 @@ class TestLiveState():
         mgr = StoryManager(make_story())
         assert mgr.get_location_live("TestZone", "Nope") == {}
         assert mgr.get_location_live("Nope", "Cave") == {}
+
+    def test_get_location_live_exits_listed_once(self):
+        # regression: the exits field iterated every exits-dict key, listing
+        # each exit once per alias (direction + target name) -- the same
+        # duplication fixed in get_world_map.
+        mgr = StoryManager(make_story())
+        mgr.add_location({"name": "Room", "descr": "a room"}, "TestZone")
+        mgr.add_location({"name": "Hall", "descr": "a hall"}, "TestZone")
+        mgr.set_exits("TestZone", "Room", [{"direction": "north", "name": "Hall"}])
+        info = mgr.get_location_live("TestZone", "Room")
+        assert info["exits"] == {"north": "Hall"}
 
     def test_get_location_live_neighbors(self):
         # regression: neighbors_for_location added the absolute neighbor
