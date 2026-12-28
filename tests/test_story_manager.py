@@ -930,6 +930,52 @@ class TestEventPolling():
         assert mgr.poll_events() == []
         assert mgr._events.cursor == 0
 
+    def test_poll_delivers_pending_events_without_driver(self):
+        # regression: wiretap events are store-and-forward, delivered by the
+        # driver's pubsub.sync() each tick. In a driver-less process (the
+        # in-process MCP test server) nothing ever synced, so poll_events saw
+        # nothing even though the events had happened. poll_events now
+        # delivers pending events on the subscribed wiretap topics itself.
+        mgr = StoryManager(make_story())
+        mgr.add_location({"name": "Cave", "descr": "A cave", "world_location": [0, 0, 0]}, "TestZone")
+        mgr.add_creature({"name": "goblin", "type": "Mob", "gender": "m", "race": "human",
+                          "level": 1, "description": "A goblin"})
+        assert mgr.spawn_npc("goblin", "TestZone", "Cave") is True
+        ok, err = mgr.npc_say("goblin", "Halt, traveller!")
+        assert ok is True and err == ""
+        # deliberately no manual pubsub.sync() here -- that is what the fix provides
+        events = mgr.poll_events(0)
+        assert [e["text"] for e in events] == ["Halt, traveller!"]
+        assert events[0]["kind"] == "wiretap-location"
+        assert events[0]["source"] == "Cave"
+        # polling with the cursor returns nothing new
+        assert mgr.poll_events(events[-1]["index"]) == []
+
+    def test_poll_does_not_flush_driver_topics(self):
+        # poll_events must only sync the wiretap topics it subscribed to:
+        # driver-* topic events may only be executed by the driver loop,
+        # never delivered early by a polling agent.
+        mgr = StoryManager(make_story())
+        mgr.add_location({"name": "Cave", "descr": "A cave", "world_location": [0, 0, 0]}, "TestZone")
+        received = []
+
+        class Recorder(pubsub.Listener):
+            def pubsub_event(self, topicname, event):
+                received.append(event)
+
+        recorder = Recorder()
+        driver_topic = pubsub.topic("driver-pending-actions")
+        driver_topic.subscribe(recorder)
+        pending_before = len(driver_topic.events)
+        try:
+            driver_topic.send("pending action placeholder")
+            mgr.poll_events(0)
+            assert received == []
+            assert len(driver_topic.events) == pending_before + 1  # still pending
+        finally:
+            driver_topic.unsubscribe(recorder)
+            del driver_topic.events[pending_before:]  # don't leak the placeholder into other tests
+
     def test_poll_captures_location_tell(self):
         mgr = StoryManager(make_story())
         mgr.add_location({"name": "Cave", "descr": "A cave", "world_location": [0, 0, 0]}, "TestZone")
