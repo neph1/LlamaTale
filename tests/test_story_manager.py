@@ -508,6 +508,36 @@ class TestPersistence():
         assert mgr.get_config()["name"] == "Test Story"
         assert mgr.list_zones()
 
+    def test_load_failure_rolls_back_and_raises_clear_error(self):
+        # regression: load() reset zones/world/catalogue/config before parsing,
+        # so a corrupt save left the in-memory story empty and surfaced raw
+        # KeyErrors. A failed load must roll back and raise a clear error.
+        mgr = StoryManager(make_story())
+        mgr.add_location({"name": "Cave", "descr": "a cave"}, "TestZone")
+        zones_before = mgr.list_zones()
+        target = tempfile.mkdtemp(prefix='llamatale_mgr_save_')
+        try:
+            mgr.save(target)
+            # corrupt the save: an exit targeting a nonexistent location
+            world_path = os.path.join(target, 'world.json')
+            with open(world_path) as fp:
+                world = json.load(fp)
+            world['zones']['TestZone']['locations'][0]['exits'] = [
+                {"name": "Nowhere", "direction": "east",
+                 "short_descr": "x", "long_descr": "x"}]
+            with open(world_path, 'w') as fp:
+                json.dump(world, fp)
+            with pytest.raises(ValueError) as excinfo:
+                mgr.load(target)
+            assert "failed to load story from" in str(excinfo.value)
+            assert "Nowhere" in str(excinfo.value)
+            # the failed load did not touch the current state
+            assert mgr.get_config()["name"] == "Test Story"
+            assert mgr.list_zones() == zones_before
+            assert mgr.story.get_location("TestZone", "Cave") is not None
+        finally:
+            shutil.rmtree(target, ignore_errors=True)
+
     def test_save_absolute_path_allowed(self):
         # the MCP server routes saves through StoryManager, which allows
         # (validated) absolute paths

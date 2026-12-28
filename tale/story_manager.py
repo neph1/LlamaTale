@@ -962,78 +962,95 @@ class StoryManager:
         from ``path`` and rebuilds the story's zones, locations, catalogue, live
         NPCs/items and spawners in place. Raises ValueError with a clear message
         when ``path`` does not contain a saved story (previously this surfaced
-        as a cryptic KeyError from the silent empty-dict load_json).
+        as a cryptic KeyError from the silent empty-dict load_json), or when the
+        saved data is invalid; a failed load leaves the current state untouched.
         """
         if not (os.path.isfile(os.path.join(path, 'world.json'))
                 and os.path.isfile(os.path.join(path, 'story_config.json'))):
             raise ValueError("no saved story found at '%s' (expected world.json and story_config.json)" % path)
         with self._lock:
-            from tale.llm.dynamic_story import WorldInfo, Catalogue, load_authored_beats
-            from tale.parse import parse_locations
-            import tale.llm.llm_cache as llm_cache
-
             world = parse_utils.load_json(os.path.join(path, 'world.json'))
             config = parse_utils.load_story_config(parse_utils.load_json(os.path.join(path, 'story_config.json')))
 
-            # reset state and rebuild from the saved files
-            self._story._zones = dict()
-            self._story._world = WorldInfo()
-            self._story._catalogue = Catalogue()
-            self._story.config = config
+            # snapshot the current state so a failed load leaves it untouched
+            previous = (self._story._zones, self._story._world,
+                        self._story._catalogue, self._story.config)
+            try:
+                self._load_world(world, config, path)
+            except Exception as exc:
+                self._story._zones, self._story._world, \
+                    self._story._catalogue, self._story.config = previous
+                raise ValueError("failed to load story from '%s': %s" % (path, exc)) from exc
 
-            # parse all zones first, then connect exits once across the merged
-            # locations, so exits may target locations in other zones
-            parsed_zones = {}
-            all_locations = {}
-            all_temp_exits = {}
-            for zone_json in world.get('zones', {}).values():
-                zones, locations, temp_exits = parse_locations.parse_zone_locations(zone_json)
-                parsed_zones.update(zones)
-                all_locations.update(locations)
-                for from_name, exits_dict in temp_exits.items():
-                    all_temp_exits.setdefault(from_name, {}).update(exits_dict)
-            parse_locations.connect_zone_exits(all_locations, all_temp_exits)
-            for zname, z in parsed_zones.items():
-                self._story.add_zone(z)
-                for loc in z.locations.values():
-                    self._story.add_location(loc, zname)
+    def _load_world(self, world: dict, config, path: str) -> None:
+        """Rebuild the story state in place from parsed world/config dicts.
 
-            catalogue = world.get('catalogue', {})
-            if catalogue.get('creatures'):
-                self._story._catalogue._creatures = catalogue['creatures']
-            if catalogue.get('items'):
-                self._story._catalogue._items = catalogue['items']
+        Resets zones/world/catalogue/config first, so any exception leaves the
+        story partially rebuilt; :meth:`load` snapshots the previous state and
+        rolls back around this call."""
+        from tale.llm.dynamic_story import WorldInfo, Catalogue, load_authored_beats
+        from tale.parse import parse_locations
+        import tale.llm.llm_cache as llm_cache
 
-            worldinfo = world.get('world', {})
-            if worldinfo.get('items'):
-                self._story._world.items = load_items(worldinfo['items'].values(), self._story.locations)
-            if worldinfo.get('npcs'):
-                self._story._world.npcs = parse_utils.load_npcs(
-                    worldinfo['npcs'].values(), locations=self._story.locations,
-                    world_items=self._story.catalogue.get_items())
-            # WorldInfo.to_json() saves mob spawners under 'mob_spawners';
-            # some older files (and JsonStory) use 'spawners'
-            mob_spawners = worldinfo.get('mob_spawners') or worldinfo.get('spawners')
-            if mob_spawners:
-                self._story._world.mob_spawners = parse_utils.load_mob_spawners(
-                    mob_spawners, self._story.locations,
-                    self._story.catalogue.get_creatures(), self._story.catalogue.get_items())
-            if worldinfo.get('item_spawners'):
-                self._story._world.item_spawners = parse_utils.load_item_spawners(
-                    worldinfo['item_spawners'], self._story._zones, self._story.catalogue.get_items())
+        # reset state and rebuild from the saved files
+        self._story._zones = dict()
+        self._story._world = WorldInfo()
+        self._story._catalogue = Catalogue()
+        self._story.config = config
 
-            llm_cache_path = os.path.join(path, 'llm_cache.json')
-            if os.path.exists(llm_cache_path):
-                llm_cache.load(parse_utils.load_json(llm_cache_path))
-            self._subscribe_events()   # the world was rebuilt; subscribe to its wiretaps
+        # parse all zones first, then connect exits once across the merged
+        # locations, so exits may target locations in other zones
+        parsed_zones = {}
+        all_locations = {}
+        all_temp_exits = {}
+        for zone_json in world.get('zones', {}).values():
+            zones, locations, temp_exits = parse_locations.parse_zone_locations(zone_json)
+            parsed_zones.update(zones)
+            all_locations.update(locations)
+            for from_name, exits_dict in temp_exits.items():
+                all_temp_exits.setdefault(from_name, {}).update(exits_dict)
+        parse_locations.connect_zone_exits(all_locations, all_temp_exits)
+        for zname, z in parsed_zones.items():
+            self._story.add_zone(z)
+            for loc in z.locations.values():
+                self._story.add_location(loc, zname)
 
-            # install the authored beats only now that the world is rebuilt, so
-            # beat-boundary effects run against the new world (not the stale
-            # one); wire the runner and flush any effects that stayed pending
-            load_authored_beats(config)
-            if isinstance(config.context, StoryContext):
-                config.context.effect_runner = EffectRunner(self, story_context=config.context)
-                config.context.run_pending_effects()
+        catalogue = world.get('catalogue', {})
+        if catalogue.get('creatures'):
+            self._story._catalogue._creatures = catalogue['creatures']
+        if catalogue.get('items'):
+            self._story._catalogue._items = catalogue['items']
+
+        worldinfo = world.get('world', {})
+        if worldinfo.get('items'):
+            self._story._world.items = load_items(worldinfo['items'].values(), self._story.locations)
+        if worldinfo.get('npcs'):
+            self._story._world.npcs = parse_utils.load_npcs(
+                worldinfo['npcs'].values(), locations=self._story.locations,
+                world_items=self._story.catalogue.get_items())
+        # WorldInfo.to_json() saves mob spawners under 'mob_spawners';
+        # some older files (and JsonStory) use 'spawners'
+        mob_spawners = worldinfo.get('mob_spawners') or worldinfo.get('spawners')
+        if mob_spawners:
+            self._story._world.mob_spawners = parse_utils.load_mob_spawners(
+                mob_spawners, self._story.locations,
+                self._story.catalogue.get_creatures(), self._story.catalogue.get_items())
+        if worldinfo.get('item_spawners'):
+            self._story._world.item_spawners = parse_utils.load_item_spawners(
+                worldinfo['item_spawners'], self._story._zones, self._story.catalogue.get_items())
+
+        llm_cache_path = os.path.join(path, 'llm_cache.json')
+        if os.path.exists(llm_cache_path):
+            llm_cache.load(parse_utils.load_json(llm_cache_path))
+        self._subscribe_events()   # the world was rebuilt; subscribe to its wiretaps
+
+        # install the authored beats only now that the world is rebuilt, so
+        # beat-boundary effects run against the new world (not the stale
+        # one); wire the runner and flush any effects that stayed pending
+        load_authored_beats(config)
+        if isinstance(config.context, StoryContext):
+            config.context.effect_runner = EffectRunner(self, story_context=config.context)
+            config.context.run_pending_effects()
 
     # -- LLM-backed generation (optional; delegates to WorldBuilding, then
     #    applies the result to the story via the mutation API above) -----------
