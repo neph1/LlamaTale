@@ -218,3 +218,33 @@ class TestWorldInfo():
 
         assert len(world_json["mob_spawners"]) == 1
         assert len(world_json["item_spawners"]) == 0
+
+
+class TestJsonStoryCurrentFormatSave():
+
+    def test_init_loads_current_format_save(self):
+        # regression: JsonStory.init read world['world']['items'] (and other
+        # keys) directly, but current-format saves from DynamicStory.save omit
+        # 'items' (commented out in WorldInfo.to_json), so init crashed with
+        # KeyError after loading the zones. StoryManager._load_world already
+        # reads these keys with .get(); JsonStory now does too.
+        import tempfile
+        from tale.llm.dynamic_story import DynamicStory
+        from tale.story_manager import StoryManager
+        from tale.zone import Zone
+        story = DynamicStory()
+        story.config.name = 'Roundtrip Story'
+        story.add_zone(Zone('ZoneA', 'a zone'))
+        story.add_location(Location('Room', 'a room'), 'ZoneA')
+        target = tempfile.mkdtemp(prefix='json_story_save_')
+        try:
+            StoryManager(story).save(target)
+            config = parse_utils.load_story_config(
+                parse_utils.load_json(os.path.join(target, 'story_config.json')))
+            driver = IFDriver(screen_delay=99, web=True, wizard_override=True)
+            driver.game_clock = util.GameDateTime(datetime.datetime(year=2023, month=1, day=1), 1)
+            js = JsonStory(target + '/', config)
+            js.init(driver)
+            assert js.get_location('ZoneA', 'Room') is not None
+        finally:
+            shutil.rmtree(target, ignore_errors=True)

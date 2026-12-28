@@ -2,7 +2,7 @@ import random
 from typing import List
 from tale import lang
 from tale import wearable
-from tale.base import Living, Location, Exit, Item, Stats, Weapon
+from tale.base import Living, Location, Exit, Item, Stats, Weapon, _limbo
 from tale.coord import Coord
 from tale.equip_npcs import equip_npc
 from tale.item_spawner import ItemSpawner
@@ -48,6 +48,14 @@ def location_from_json(json_object: dict):
     from tale import stealth
     location = Location(name=json_object['name'], descr=json_object.get('descr', ''))
     location.built = json_object.get('built', True)
+    indoors = json_object.get('indoors')
+    if isinstance(indoors, bool):
+        location.indoors = indoors
+    elif isinstance(indoors, str) and indoors.strip().lower() in ('true', 'false'):
+        location.indoors = indoors.strip().lower() == 'true'
+    short_descr = json_object.get('short_descr')
+    if short_descr:
+        location.short_description = short_descr
     _maybe_attach_trap(location, json_object)
     location.concealment = stealth.clamp_concealment(json_object.get('concealment', 0))
     return location
@@ -150,7 +158,10 @@ def load_npc(npc: dict, name: str = None, npc_type: str = 'Mob', roaming = False
     new_npc.autonomous = npc.get('autonomous', False)
     new_npc.aggressive = npc.get('aggressive', False)
 
-    if npc.get('items', None):
+    # traders already received their items as shop stock via setup_shop_items
+    # (which fills the inventory); inserting them again would duplicate every
+    # item
+    if npc.get('items', None) and not isinstance(new_npc, Trader):
         for item in npc['items']:
             loaded_item = None
             if item['name'] in world_items:
@@ -521,10 +532,12 @@ def save_npcs(creatures: list) -> dict:
         stored_npc['items'] = save_items(npc.inventory)
 
         if isinstance(npc, StationaryMob):
-            stored_npc['type'] = 'Npc'
-            
-        elif isinstance(npc, StationaryNpc):
             stored_npc['type'] = 'Mob'
+        elif isinstance(npc, LivingNpc):
+            # StationaryNpc, Trader/Shopkeeper and other LivingNpc subclasses
+            # all load back through the 'Npc' branch of load_npc (traders are
+            # re-identified by their occupation there)
+            stored_npc['type'] = 'Npc'
         if npc.stats:
             stored_npc['race'] = npc.stats.race
             stored_npc['gender'] = lang.gender_string(npc.gender)
@@ -623,12 +636,13 @@ def save_locations(locations: List[Location]) -> dict:
     json_locations = []
     for location in locations:
         json_location = {}
-        json_location['name'] = location.name.capitalize()
+        json_location['name'] = location.name
         json_location['descr'] = location.description
         json_location['short_descr'] = location.short_description
         json_location['exits'] = []
         json_location['world_location'] = location.world_location.as_tuple()
         json_location['built'] = location.built
+        json_location['indoors'] = location.indoors
         json_location['concealment'] = location.concealment
         trap = location.story_data.get('trap')
         if trap:
@@ -636,7 +650,13 @@ def save_locations(locations: List[Location]) -> dict:
         exits = []
         for exit in location.exits.values():
             json_exit = {}
-            json_exit['name'] = exit.name.capitalize()
+            # the exit's own name is lowercased by MudObject; the pairing key
+            # on load is the target location's name, which preserves case
+            target = exit.target
+            if target is None or target is _limbo:
+                json_exit['name'] = exit._target_str or exit.name
+            else:
+                json_exit['name'] = target.name
             json_exit['short_descr'] = exit.short_description
             json_exit['long_descr'] = exit.description
             json_exit['direction'] = next(iter(exit.aliases)) if exit.aliases else '' # not pretty, but works

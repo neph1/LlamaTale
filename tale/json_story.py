@@ -17,11 +17,20 @@ class JsonStory(DynamicStory):
     
     def init(self, driver) -> None:
         super(JsonStory, self).init(driver)
-        locs = {}
-        zones = []
         world = parse_utils.load_json(self.path +'world.json')
-        for zone in world['zones'].values():
-            zones, exits = parse_locations.load_locations(zone)
+        # parse all zones first, then connect exits once across the merged
+        # locations: cross-zone exits resolve, and no zone is overwritten by
+        # the next loop iteration (the old loop kept only the last zone)
+        zones = {}
+        all_locations = {}
+        all_temp_exits = {}
+        for zone_json in world['zones'].values():
+            parsed_zones, locations, temp_exits = parse_locations.parse_zone_locations(zone_json)
+            zones.update(parsed_zones)
+            all_locations.update(locations)
+            for from_name, exits_dict in temp_exits.items():
+                all_temp_exits.setdefault(from_name, {}).update(exits_dict)
+        parse_locations.connect_zone_exits(all_locations, all_temp_exits)
         if len(zones) < 1:
             print("No zones found in story config")
             return
@@ -37,16 +46,23 @@ class JsonStory(DynamicStory):
                 self._catalogue._items = world['catalogue']['items']
             if world['catalogue'].get('wearables', None):
                 wearable.add_story_wearables(world['catalogue']['wearables'])
-        if world.get('world', None):
-            if  world['world']['items']:
+        worldinfo = world.get('world', {})
+        if worldinfo:
+            # read keys defensively (.get): current-format saves from
+            # DynamicStory.save omit 'items' (commented out in
+            # WorldInfo.to_json), and direct key reads crashed with KeyError
+            if worldinfo.get('items'):
                 # Keep this so that saved items in worlds will transfer to locations. But don't save them.
-                self._world.items = load_items.load_items(world['world']['items'].values(), self.locations)
-            if world['world']['npcs']:
-                self._world.npcs = parse_utils.load_npcs(world['world']['npcs'].values(), locations=self.locations, world_items=self._catalogue._items)
-            if world['world'].get('spawners', None):
-                self._world.mob_spawners = parse_utils.load_mob_spawners(world['world']['spawners'], self.locations, self._catalogue._creatures, self._catalogue._items)
-            if world['world'].get('item_spawners', None):
-                self._world.item_spawners = parse_utils.load_item_spawners(world['world']['item_spawners'], self._zones, self._catalogue._items)
+                self._world.items = load_items.load_items(worldinfo['items'].values(), self.locations)
+            if worldinfo.get('npcs'):
+                self._world.npcs = parse_utils.load_npcs(worldinfo['npcs'].values(), locations=self.locations, world_items=self._catalogue._items)
+            # WorldInfo.to_json() saves mob spawners under 'mob_spawners';
+            # older files used 'spawners'
+            mob_spawners = worldinfo.get('mob_spawners') or worldinfo.get('spawners')
+            if mob_spawners:
+                self._world.mob_spawners = parse_utils.load_mob_spawners(mob_spawners, self.locations, self._catalogue._creatures, self._catalogue._items)
+            if worldinfo.get('item_spawners'):
+                self._world.item_spawners = parse_utils.load_item_spawners(worldinfo['item_spawners'], self._zones, self._catalogue._items)
 
         llm_cache.load(parse_utils.load_json(self.path +'llm_cache.json'))
 

@@ -10,6 +10,13 @@ from tale import mud_context
 
 class TestLoadItems:
 
+    def test_load_item_preserves_value_and_weight(self):
+        # regression: the generic branch of load_item (plain 'Item' or unknown
+        # types) never applied value/weight, silently dropping them.
+        item = load_items.load_item({"name": "seed packet", "type": "Item", "value": 7, "weight": 2})
+        assert item.value == 7
+        assert item.weight == 2
+
     def test_load_items(self):
         zones = {}
         zones['Room 1'] = Location('Room 1', 'A small room perfect for testing')

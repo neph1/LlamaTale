@@ -57,8 +57,11 @@ def validate_location(location: dict) -> Tuple[Optional[Location], Optional[str]
     """Validate and create a Location from a dict.
 
     The dict needs at least a ``name`` and optionally ``descr``, ``short_descr``,
-    ``world_location`` (a 3-tuple) and ``items``. Returns ``(location, None)`` on
-    success, or ``(None, error_message)`` on failure.
+    ``world_location`` (a 3-tuple), ``indoors``, ``concealment`` and ``items``.
+    ``npcs`` and ``exits`` are handled by StoryManager.add_location (they need
+    the live story for catalogue lookups and exit target resolution).
+    Returns ``(location, None)`` on success, or ``(None, error_message)`` on
+    failure.
     """
     error = _require_name(location, "location")
     if error:
@@ -81,10 +84,19 @@ def validate_location(location: dict) -> Tuple[Optional[Location], Optional[str]
                 loc.indoors = indoors.strip().lower() == "true"
             else:
                 raise ValueError("indoors must be a boolean or a 'true'/'false' string")
-        for item in location.get("items", []):
-            item = validate_item(item)
-            if isinstance(item, dict):
-                loc.insert(load_item(item), None)
+        concealment = location.get("concealment")
+        if concealment is not None:
+            from tale import stealth
+            loc.concealment = stealth.clamp_concealment(concealment)
+        for item_dict in location.get("items", []):
+            if isinstance(item_dict, str):
+                # LLM-generated location dicts often list plain item names;
+                # normalize them like LocationResponse._add_items does
+                item_dict = {"name": item_dict, "type": "Other"}
+            item_obj, item_error = validate_item(item_dict)
+            if item_error:
+                return None, item_error
+            loc.insert(item_obj, None)
     except Exception as exc:
         return None, f"failed to build Location: {exc}"
     return loc, None

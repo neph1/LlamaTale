@@ -57,6 +57,13 @@ def load_item(item: dict):
             except AttributeError:
                 clazz = getattr(sys.modules['tale.base'], 'Item')
         new_item = clazz(name=item['name'], title=item.get('title', item['name']), descr=item.get('descr', ''), short_descr=item.get('short_descr', ''))
+        # the generic branch cannot pass these through the constructor (clazz
+        # may not accept them), so apply the common fields afterwards;
+        # otherwise they are silently dropped for plain/unknown item types
+        if 'value' in item:
+            new_item.value = item['value']
+        if 'weight' in item:
+            new_item.weight = item['weight']
         if isinstance(new_item, Note):
             set_note(new_item, item)
     trap_data = item.get('trap')
