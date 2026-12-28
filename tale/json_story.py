@@ -17,11 +17,20 @@ class JsonStory(DynamicStory):
     
     def init(self, driver) -> None:
         super(JsonStory, self).init(driver)
-        locs = {}
-        zones = []
         world = parse_utils.load_json(self.path +'world.json')
-        for zone in world['zones'].values():
-            zones, exits = parse_locations.load_locations(zone)
+        # parse all zones first, then connect exits once across the merged
+        # locations: cross-zone exits resolve, and no zone is overwritten by
+        # the next loop iteration (the old loop kept only the last zone)
+        zones = {}
+        all_locations = {}
+        all_temp_exits = {}
+        for zone_json in world['zones'].values():
+            parsed_zones, locations, temp_exits = parse_locations.parse_zone_locations(zone_json)
+            zones.update(parsed_zones)
+            all_locations.update(locations)
+            for from_name, exits_dict in temp_exits.items():
+                all_temp_exits.setdefault(from_name, {}).update(exits_dict)
+        parse_locations.connect_zone_exits(all_locations, all_temp_exits)
         if len(zones) < 1:
             print("No zones found in story config")
             return

@@ -981,12 +981,22 @@ class StoryManager:
             self._story._catalogue = Catalogue()
             self._story.config = config
 
+            # parse all zones first, then connect exits once across the merged
+            # locations, so exits may target locations in other zones
+            parsed_zones = {}
+            all_locations = {}
+            all_temp_exits = {}
             for zone_json in world.get('zones', {}).values():
-                zones, _exits = parse_locations.load_locations(zone_json)
-                for zname, z in zones.items():
-                    self._story.add_zone(z)
-                    for loc in z.locations.values():
-                        self._story.add_location(loc, zname)
+                zones, locations, temp_exits = parse_locations.parse_zone_locations(zone_json)
+                parsed_zones.update(zones)
+                all_locations.update(locations)
+                for from_name, exits_dict in temp_exits.items():
+                    all_temp_exits.setdefault(from_name, {}).update(exits_dict)
+            parse_locations.connect_zone_exits(all_locations, all_temp_exits)
+            for zname, z in parsed_zones.items():
+                self._story.add_zone(z)
+                for loc in z.locations.values():
+                    self._story.add_location(loc, zname)
 
             catalogue = world.get('catalogue', {})
             if catalogue.get('creatures'):

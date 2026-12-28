@@ -603,6 +603,28 @@ class TestPersistence():
             shutil.rmtree(target, ignore_errors=True)
 
 
+    def test_save_load_roundtrip_cross_zone_exit(self):
+        # regression: load paired exits within one zone's JSON only, so a save
+        # containing a cross-zone exit could not be loaded back (KeyError).
+        mgr = StoryManager(make_story())
+        ok, err = mgr.add_zone({"name": "Wilds", "description": "the wilds"})
+        assert ok, err
+        mgr.add_location({"name": "Cave", "descr": "a cave"}, "TestZone")
+        mgr.add_location({"name": "Forest", "descr": "a forest"}, "Wilds")
+        assert mgr.set_exits("TestZone", "Cave", [{"direction": "east", "name": "Forest"}])
+        target = tempfile.mkdtemp(prefix='llamatale_mgr_save_')
+        try:
+            mgr.save(target)
+            mgr.load(target)
+            assert mgr.story.get_zone("Wilds") is not None
+            cave = mgr.story.get_location("TestZone", "Cave")
+            forest = mgr.story.get_location("Wilds", "Forest")
+            assert cave.exits["east"].target == forest
+            assert forest.exits["west"].target == cave
+        finally:
+            shutil.rmtree(target, ignore_errors=True)
+
+
 class TestLlmGeneration():
     """Tests for the optional LLM-backed generation methods, using a fake llm_util."""
 
