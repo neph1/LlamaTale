@@ -146,6 +146,8 @@ class TestServerCreation():
         "move_npc", "npc_say", "npc_attack", "npc_do", "set_npc_goal",
         "add_trap", "get_trap", "remove_trap", "arm_trap", "disarm_trap",
         "npc_act", "trigger_narrative_event",
+        "search_image_library", "get_image_library_entry", "list_image_library",
+        "set_location_image", "set_npc_image",
         "generate_world_items", "generate_world_creatures", "generate_start_zone", "generate_location",
         "npc_template", "item_template", "creature_template", "zone_template", "location_template",
     }

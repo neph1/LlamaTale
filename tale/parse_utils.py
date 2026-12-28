@@ -203,6 +203,7 @@ def load_story_config(json_file: dict):
     config.lethal = json_file.get('lethal', parsed_combat_type.lethal_by_default if parsed_combat_type else True)
     config.custom_resources = json_file.get('custom_resources', config.custom_resources)
     config.image_gen = json_file.get('image_gen', config.image_gen)
+    config.image_library = json_file.get('image_library', config.image_library)
     config.epoch = json_file.get('epoch', config.epoch)
     config.day_night = json_file.get('day_night', config.day_night)
     config.random_events = json_file.get('random_events', config.random_events)
@@ -242,6 +243,7 @@ def save_story_config(config: StoryConfig) -> dict:
     json_file['beats'] = [beat.to_json() if isinstance(beat, Beat) else beat for beat in config.beats]
     json_file['custom_resources'] = config.custom_resources
     json_file['image_gen'] = config.image_gen
+    json_file['image_library'] = config.image_library
     json_file['epoch'] = 0 # TODO: fix later
     json_file['day_night'] = config.day_night
     json_file['random_events'] = config.random_events

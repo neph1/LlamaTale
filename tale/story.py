@@ -97,6 +97,7 @@ class StoryConfig:
         self.lethal = True                   # can combatants actually die? False floors hp at 1 (beaten, not killed)
         self.custom_resources = False        # type: bool # does this story use custom resources?
         self.image_gen = None                # image generator to use for the story, or None
+        self.image_library = "off"           # curated image library mode: "off", "first" (library then backend) or "only" (library only, never generate)
         self.day_night = False               # does this story have a day/night cycle?
         self.random_events = False           # does this story have random events?
         

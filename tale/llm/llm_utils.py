@@ -33,6 +33,7 @@ import tale.llm.llm_cache as llm_cache
 from tale.quest import Quest
 from tale.web.web_utils import copy_single_image
 from tale.zone import Zone
+from tale.image_library import ImageLibrary, DEFAULT_LIBRARY_DIR
 
 class LlmUtil():
     """ Prepares prompts for various LLM requests"""
@@ -75,6 +76,7 @@ class LlmUtil():
         self.stream = backend_config['STREAM']
         self.connection = None # type: PlayerConnection
         self._image_gen = None # type: ImageGeneratorBase
+        self.__image_library = None # type: ImageLibrary # cached library instance, reset by set_story()
         self.__story_context = ''
         self.__story_type = ''
         self.__world_info = ''
@@ -165,8 +167,9 @@ class LlmUtil():
                                                                        world_info=self.__world_info,
                                                                        world_mood=self.__story.config.world_mood,
                                                                        key_words=keywords))
-        if not character.avatar and self.__story.config.image_gen:
-            self.generate_image(character.name, f"{character.description}. Wearing: {','.join(character.wearing)}. Holding: {character.wielding}" )
+        if not character.avatar and (self.__story.config.image_gen or self._image_library_mode() != 'off'):
+            self.generate_image(character.name, f"{character.description}. Wearing: {','.join(character.wearing)}. Holding: {character.wielding}",
+                                target=character, category='character')
         return character
     
     def get_neighbor_or_generate_zone(self, current_zone: Zone, current_location: Location, target_location: Location) -> Zone:
@@ -222,8 +225,8 @@ class LlmUtil():
                     exit_index = location_result.exits.index(exit_to_replace)
                     location_result.exits[exit_index] = dungeon_entrance
         
-        if not location.avatar and self.__story.config.image_gen:
-            self.generate_image(location.name, location.description)
+        if not location.avatar and (self.__story.config.image_gen or self._image_library_mode() != 'off'):
+            self.generate_image(location.name, location.description, target=location, category='location')
         return location_result, spawner
                     
      
@@ -309,11 +312,58 @@ class LlmUtil():
                                                                dungeon_config=dungeon_config,
                                                                context=self._get_world_context())
 
+    def _get_image_library(self) -> ImageLibrary:
+        """Resolve the story's image library: the instance owned by the live
+        StoryManager (via the module registry, like EffectRunner does), or,
+        when no manager is registered (tests, early startup), a directly
+        loaded one from the story's resources folder. None when there is no
+        library."""
+        if self.__image_library is not None:
+            return self.__image_library
+        library = None
+        try:
+            from tale import story_manager
+            library = story_manager.current().image_library
+        except Exception:
+            library = None
+        if library is None:
+            library = ImageLibrary.load_if_present(DEFAULT_LIBRARY_DIR)
+        self.__image_library = library
+        return library
+
+    def _image_library_mode(self) -> str:
+        """The story's image_library mode: "off", "first" or "only"."""
+        if self.__story is None:
+            return "off"
+        return getattr(self.__story.config, 'image_library', 'off') or 'off'
+
     # visible for testing
-    def generate_image(self, name: str, description: dict = '', save_path: str = "./resources", copy_file: bool = True, target: MudObject = None, id: str = None) -> bool:
+    def generate_image(self, name: str, description: dict = '', save_path: str = "./resources", copy_file: bool = True, target: MudObject = None, id: str = None, category: str = None, tags: list = None) -> bool:
+        image_name = name.lower().replace(' ', '_')
+        # Consult the curated library before any backend call.
+        mode = self._image_library_mode()
+        if mode != 'off':
+            library = self._get_image_library()
+            entry = None
+            if library is not None:
+                if id:
+                    entry = library.get_by_id(id)
+                if entry is None:
+                    entry = library.match(name, category, tags)
+            if entry is not None:
+                # Library hit: apply the avatar contract (copy into web
+                # resources under the entity's expected filename, set avatar).
+                if target is not None:
+                    library.apply_to_entity(entry, target)
+                elif copy_file:
+                    library.copy_to_web(entry, image_name + '.jpg')
+                return True
+            if mode == 'only':
+                # Library-only mode never calls a backend, even when none
+                # is configured.
+                return False
         if not self._image_gen:
             return False
-        image_name = name.lower().replace(' ', '_')
         if self._image_gen.generate_in_background:
 
             def on_complete():
@@ -387,6 +437,7 @@ class LlmUtil():
     def set_story(self, story: DynamicStory):
         """ Set the story object."""
         self.__story = story
+        self.__image_library = None   # re-resolve the library for the new story
         self.__story_context = story.config.context
         self.__story_type = story.config.type
         self.__world_info = story.config.world_info
