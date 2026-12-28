@@ -1289,6 +1289,8 @@ class StoryManager:
                 living = self._find_living(target)
                 if living is None:
                     return False, f"target '{target}' not found"
+                if living.location is not npc.location:
+                    return False, f"target '{target}' is not in the same location as '{name}'"
                 npc.tell_others(text, target=living, evoke=False)
             else:
                 npc.tell_others(text, evoke=False)
@@ -1332,6 +1334,14 @@ class StoryManager:
                 return False, "action dict needs an 'action' field"
             if not response.action:
                 return False, "action dict needs an 'action' field"
+            if response.action == 'take':
+                # respond with a clear error instead of silently doing nothing
+                # when the item is nowhere to be found (mirrors the executor's
+                # own lookup: item or target, location only, not inventory)
+                item_name = response.item or response.target
+                if item_name and npc.search_item(item_name, include_inventory=False,
+                                                 include_location=True) is None:
+                    return False, f"item '{item_name}' not found in '{npc.location.name}'"
             npc._parse_action(response)
             return True, ""
 

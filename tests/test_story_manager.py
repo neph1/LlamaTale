@@ -1370,3 +1370,28 @@ class TestLiveMutations():
         mgr = self._seed()
         ok, err = mgr.npc_do("goblin", {})
         assert ok is False and "action" in err
+
+    def test_npc_do_take_missing_item(self):
+        # regression: npc_do take with an item that is not present returned
+        # success although nothing happened; it now returns a clear error.
+        mgr = self._seed()
+        ok, err = mgr.npc_do("goblin", {"action": "take", "item": "nonexistent sword"})
+        assert ok is False
+        assert "not found" in err
+        # taking an item that IS present still works
+        ok, err = mgr.npc_do("goblin", {"action": "take", "item": "torch"})
+        assert ok is True and err == ""
+
+    def test_npc_say_target_not_in_same_location(self):
+        # regression: npc_say with a target in another location returned
+        # success although the target never heard the message; it now
+        # returns a clear error (the docstring already requires the target
+        # to be in the same location).
+        mgr = self._seed()
+        ok, err = mgr.npc_say("goblin", "oi", target="orc")  # orc is in Hall, goblin in Cave
+        assert ok is False
+        assert "same location" in err
+        # a target in the same location still works
+        mgr.move_npc("orc", "TestZone", "Cave")
+        ok, err = mgr.npc_say("goblin", "oi", target="orc")
+        assert ok is True and err == ""
