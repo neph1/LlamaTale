@@ -131,6 +131,7 @@ class StoryManager:
         # Stage 2: a manager-owned ring buffer of wiretap events, subscribed to
         # the live world's wiretap topics so an agent can poll what is happening.
         self._events = StoryEvents(maxlen=500)
+        self._wiretap_topics = set()  # names of the wiretap topics we subscribed to
         self._subscribe_events()
         # typed story events drive beat goal completion (tale/scenario.py)
         self._beat_events = _BeatEventListener(self)
@@ -166,13 +167,19 @@ class StoryManager:
         locations/NPCs appear.
         """
         for location in self._story._world._locations.values():
-            location.get_wiretap().subscribe(self._events)
+            tap = location.get_wiretap()
+            tap.subscribe(self._events)
+            self._wiretap_topics.add(tap.name)
         for npc in self._story.world.npcs.values():
-            npc.get_wiretap().subscribe(self._events)
+            tap = npc.get_wiretap()
+            tap.subscribe(self._events)
+            self._wiretap_topics.add(tap.name)
         driver = self._driver
         if driver:
             for conn in driver.all_players.values():
-                conn.player.get_wiretap().subscribe(self._events)
+                tap = conn.player.get_wiretap()
+                tap.subscribe(self._events)
+                self._wiretap_topics.add(tap.name)
 
     def poll_events(self, since: int = 0) -> list:
         """Wiretap events with ``index > since`` (newest last).
@@ -180,7 +187,18 @@ class StoryManager:
         Each event is ``{"index", "time", "kind", "source", "text"}`` where
         ``kind`` is ``"wiretap-location"`` or ``"wiretap-living"``. Poll with
         the highest ``index`` you have seen to avoid re-reading old events.
+
+        Pending events on the subscribed wiretap topics are delivered first:
+        ``Location.tell``/``Living.tell`` send store-and-forward, and without
+        a driver tick loop calling ``pubsub.sync()`` they would never reach
+        the listener (e.g. in the driver-less in-process MCP server). Only
+        the wiretap topics are synced here -- never the ``driver-*`` topics,
+        whose events may only be executed by the driver loop.
         """
+        for name in list(self._wiretap_topics):
+            tap = pubsub.all_topics.get(name)
+            if tap is not None:
+                tap.sync()
         return self._events.since(since)
 
     def reset_events(self) -> None:
