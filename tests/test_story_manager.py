@@ -965,6 +965,29 @@ class TestLiveState():
         assert mgr.get_location_live("TestZone", "Nope") == {}
         assert mgr.get_location_live("Nope", "Cave") == {}
 
+    def test_get_location_live_neighbors(self):
+        # regression: neighbors_for_location added the absolute neighbor
+        # coordinate to the location's own coordinate (double offset), kept
+        # None entries for empty directions, and get_location_live serialized
+        # the current location as its own neighbor in every direction.
+        mgr = StoryManager(make_story())
+        ok, err = mgr.add_zone({"name": "Wilds", "description": "the wilds"})
+        assert ok, err
+        mgr.add_location({"name": "Square", "descr": "s", "world_location": [0, 0, 0]}, "TestZone")
+        mgr.add_location({"name": "Tavern", "descr": "t", "world_location": [0, 1, 0]}, "TestZone")
+        mgr.add_location({"name": "Shop", "descr": "s", "world_location": [1, 0, 0]}, "TestZone")
+        mgr.add_location({"name": "Forest", "descr": "f", "world_location": [-1, 0, 0]}, "Wilds")
+
+        info = mgr.get_location_live("TestZone", "Square")
+        assert info["neighbors"] == {
+            "north": {"zone": "TestZone", "name": "Tavern"},
+            "east": {"zone": "TestZone", "name": "Shop"},
+            "west": {"zone": "Wilds", "name": "Forest"},
+        }
+        # only directions that actually contain a location are reported
+        tavern = mgr.get_location_live("TestZone", "Tavern")
+        assert tavern["neighbors"] == {"south": {"zone": "TestZone", "name": "Square"}}
+
     def test_get_story_state(self):
         mgr = StoryManager(make_story())
         story = mgr.story

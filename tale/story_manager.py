@@ -840,6 +840,13 @@ class StoryManager:
             })
         world_location = location.world_location
         neighbors = self._story.neighbors_for_location(location)
+        neighbor_info = {}
+        for direction, neighbor in neighbors.items():
+            neighbor_zone = self._story.find_zone(neighbor.name)
+            neighbor_info[direction] = {
+                "zone": neighbor_zone.name if neighbor_zone else "",
+                "name": neighbor.name,
+            }
         return {
             "name": location.name,
             "description": location.description,
@@ -849,7 +856,7 @@ class StoryManager:
             "exits": {direction: exit.target.name for direction, exit in location.exits.items()},
             "livings": livings,
             "items": items,
-            "neighbors": {direction: {"zone": zone, "name": location.name} for direction, loc in neighbors.items()},
+            "neighbors": neighbor_info,
         }
 
     def get_story_state(self) -> dict:
