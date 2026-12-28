@@ -48,6 +48,11 @@ def location_from_json(json_object: dict):
     from tale import stealth
     location = Location(name=json_object['name'], descr=json_object.get('descr', ''))
     location.built = json_object.get('built', True)
+    indoors = json_object.get('indoors')
+    if isinstance(indoors, bool):
+        location.indoors = indoors
+    elif isinstance(indoors, str) and indoors.strip().lower() in ('true', 'false'):
+        location.indoors = indoors.strip().lower() == 'true'
     short_descr = json_object.get('short_descr')
     if short_descr:
         location.short_description = short_descr
@@ -634,6 +639,7 @@ def save_locations(locations: List[Location]) -> dict:
         json_location['exits'] = []
         json_location['world_location'] = location.world_location.as_tuple()
         json_location['built'] = location.built
+        json_location['indoors'] = location.indoors
         json_location['concealment'] = location.concealment
         trap = location.story_data.get('trap')
         if trap:

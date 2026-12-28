@@ -708,6 +708,23 @@ class TestPersistence():
             shutil.rmtree(target, ignore_errors=True)
 
 
+    def test_save_load_roundtrip_preserves_indoors(self):
+        # regression: save_locations never serialized the indoors flag and
+        # location_from_json never read it, so indoor locations (taverns,
+        # shops) loaded back as outdoors.
+        mgr = StoryManager(make_story())
+        mgr.add_location({"name": "Tavern", "descr": "a tavern", "indoors": True}, "TestZone")
+        mgr.add_location({"name": "Square", "descr": "a square", "indoors": False}, "TestZone")
+        target = tempfile.mkdtemp(prefix='llamatale_mgr_save_')
+        try:
+            mgr.save(target)
+            mgr.load(target)
+            assert mgr.get_location_live("TestZone", "Tavern")["indoors"] is True
+            assert mgr.get_location_live("TestZone", "Square")["indoors"] is False
+        finally:
+            shutil.rmtree(target, ignore_errors=True)
+
+
 class TestLlmGeneration():
     """Tests for the optional LLM-backed generation methods, using a fake llm_util."""
 
