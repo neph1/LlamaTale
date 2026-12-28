@@ -15,6 +15,7 @@ from tale.llm.dynamic_story import DynamicStory
 from tale.llm.LivingNpc import LivingNpc
 from tale.llm.responses.LocationResponse import LocationResponse
 from tale.story import StoryConfig, GameMode, MoneyType, TickMethod
+from tale.skills.skills import SkillType
 from tale.story_context import StoryContext
 from tale.story_manager import StoryManager, register, current, get
 from tale.zone import Zone
@@ -506,6 +507,31 @@ class TestPersistence():
             assert [l["name"].lower() for l in livings] == ["rat"]
         finally:
             shutil.rmtree(target, ignore_errors=True)
+
+    def test_save_load_roundtrip_preserves_npc_skills(self):
+        # regression: load_stats assigned the json module as skill values and
+        # keyed them by WeaponType instead of SkillType, so loaded npcs lost
+        # their skills and any save after load crashed on JSON serialization.
+        mgr = StoryManager(make_story())
+        mgr.add_location({"name": "Cave", "descr": "a cave"}, "TestZone")
+        mgr.add_creature({"name": "goblin", "type": "Mob", "level": 1})
+        assert mgr.spawn_npc("goblin", "TestZone", "Cave") is True
+        perception_before = mgr.story.world.get_npc("goblin").stats.skills.get(SkillType.PERCEPTION)
+        target = tempfile.mkdtemp(prefix='llamatale_mgr_save_')
+        target2 = tempfile.mkdtemp(prefix='llamatale_mgr_save2_')
+        try:
+            mgr.save(target)
+            mgr.load(target)
+            skills = mgr.story.world.get_npc("goblin").stats.skills
+            assert all(isinstance(k, SkillType) for k in skills), skills
+            assert all(isinstance(v, int) for v in skills.values()), skills
+            assert skills.get(SkillType.PERCEPTION) == perception_before
+            # a save after load must not crash on the loaded state
+            mgr.save(target2)
+            assert os.path.exists(os.path.join(target2, 'world.json'))
+        finally:
+            shutil.rmtree(target, ignore_errors=True)
+            shutil.rmtree(target2, ignore_errors=True)
 
     def test_save_load_roundtrip_preserves_traps(self):
         # regression: traps live in story_data["trap"] and save_locations didn't
