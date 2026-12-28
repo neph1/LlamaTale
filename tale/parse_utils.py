@@ -158,7 +158,10 @@ def load_npc(npc: dict, name: str = None, npc_type: str = 'Mob', roaming = False
     new_npc.autonomous = npc.get('autonomous', False)
     new_npc.aggressive = npc.get('aggressive', False)
 
-    if npc.get('items', None):
+    # traders already received their items as shop stock via setup_shop_items
+    # (which fills the inventory); inserting them again would duplicate every
+    # item
+    if npc.get('items', None) and not isinstance(new_npc, Trader):
         for item in npc['items']:
             loaded_item = None
             if item['name'] in world_items:

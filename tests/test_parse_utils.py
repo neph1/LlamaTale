@@ -537,6 +537,19 @@ class TestLoadNpcs:
         assert(isinstance(trader, Trader))
         assert(len(trader.inventory) > 0)
 
+    def test_load_trader_items_not_duplicated(self):
+        # regression: load_npc processed a trader's 'items' twice -- once as
+        # shop stock via setup_shop_items (which fills the inventory) and again
+        # in the generic inventory-insert block -- so every item existed twice.
+        npcs_json = [{"name": "Rosa", "type": "Npc", "gender": "f", "occupation": "bartender",
+                      "age": 45, "personality": "warm",
+                      "items": [{"name": "bread", "type": "Food", "value": 3},
+                                {"name": "tea", "type": "Drink", "value": 2}]}]
+        loaded = parse_utils.load_npcs(npcs_json, world_items=[])
+        trader = loaded['Rosa']
+        assert isinstance(trader, Trader)
+        assert sorted(i.name for i in trader.inventory) == ["bread", "tea"]
+
     def test_load_bartender(self):
         npcs_string = '{"npcs": [{"name": "Village Bartender", "type":"npc", "occupation":"barkeep", "sentiment": "friendly", "race": "human", "gender": "female", "level": 5, "description": ""}]}'
         npcs = json.loads(npcs_string)
