@@ -19,7 +19,7 @@ import threading
 import weakref
 from typing import Optional
 
-from tale import pubsub
+from tale import pubsub, mud_context
 from tale.base import Item, Living, Location, Exit, Door
 from tale.combat import lethality_guidance, parse_combat_type
 from tale.effects import EffectRunner
@@ -1289,6 +1289,8 @@ class StoryManager:
             target = self._find_living(target_name)
             if target is None:
                 return False, f"target '{target_name}' not found"
+            if mud_context.driver is None:
+                return False, "combat requires a running driver (none is installed in this process)"
             npc.start_attack(target)
             return True, ""
 
