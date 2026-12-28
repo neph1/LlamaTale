@@ -48,6 +48,9 @@ def location_from_json(json_object: dict):
     from tale import stealth
     location = Location(name=json_object['name'], descr=json_object.get('descr', ''))
     location.built = json_object.get('built', True)
+    short_descr = json_object.get('short_descr')
+    if short_descr:
+        location.short_description = short_descr
     _maybe_attach_trap(location, json_object)
     location.concealment = stealth.clamp_concealment(json_object.get('concealment', 0))
     return location

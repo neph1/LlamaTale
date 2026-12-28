@@ -690,6 +690,24 @@ class TestPersistence():
             shutil.rmtree(target, ignore_errors=True)
 
 
+    def test_save_load_roundtrip_preserves_short_descr(self):
+        # regression: save_locations serializes short_descr but
+        # location_from_json never restored it, so every location lost its
+        # short description on load.
+        mgr = StoryManager(make_story())
+        mgr.add_location({"name": "Tavern", "descr": "a tavern",
+                          "short_descr": "Warm and busy"}, "TestZone")
+        target = tempfile.mkdtemp(prefix='llamatale_mgr_save_')
+        try:
+            mgr.save(target)
+            mgr.load(target)
+            info = mgr.get_location_live("TestZone", "Tavern")
+            assert info["short_descr"] == "Warm and busy"
+            assert info["description"] == "a tavern"
+        finally:
+            shutil.rmtree(target, ignore_errors=True)
+
+
 class TestLlmGeneration():
     """Tests for the optional LLM-backed generation methods, using a fake llm_util."""
 
