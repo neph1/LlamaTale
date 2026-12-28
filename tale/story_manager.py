@@ -488,6 +488,15 @@ class StoryManager:
         return exit in the opposite direction. This is also the format that
         ``save_locations``/``load_locations`` round-trip.
         """
+        try:
+            return self._set_exits(zone, name, exits)
+        except LocationIntegrityError as exc:
+            # e.g. a self-loop exit or a colliding exit alias: respond with a
+            # warning instead of raising through the MCP tool
+            print("warning: set_exits on '%s' in zone '%s' failed: %s" % (name, zone, exc))
+            return False
+
+    def _set_exits(self, zone: str, name: str, exits: list) -> bool:
         with self._lock:
             if self._zone(zone) is None:
                 return False

@@ -277,6 +277,14 @@ class TestLocations():
         mgr = StoryManager(make_story())
         assert mgr.set_exits("Nope", "Room", []) is False
 
+    def test_set_exits_self_loop_warns_instead_of_raising(self, capsys):
+        # regression: a self-loop exit raised LocationIntegrityError through
+        # the MCP tool; set_exits now catches it, warns and returns False.
+        mgr = StoryManager(make_story())
+        mgr.add_location({"name": "Room", "descr": "A room", "world_location": [0, 0, 0]}, "TestZone")
+        assert mgr.set_exits("TestZone", "Room", [{"direction": "north", "name": "Room"}]) is False
+        assert "warning" in capsys.readouterr().out
+
     def test_add_location_complex(self):
         mgr = StoryManager(make_story())
         ok, error = mgr.add_location({
