@@ -19,7 +19,7 @@ import tale.driver_mud
 from tale.player import Player, PlayerConnection
 import tale.util
 from tale.cmds import cmd, wizcmd, disabled_in_gamemode
-from tale.story import GameMode, StoryBase
+from tale.story import GameMode, StoryBase, StoryConfig
 from tests.supportstuff import Thing, FakeDriver
 
 
@@ -243,6 +243,41 @@ class TestCommands(unittest.TestCase):
         self.assertEqual({"verb2", "verb3"}, set(wiz.keys()))
         wiz = self.cmds.get([None])
         self.assertEqual({"verb2"}, set(wiz.keys()))
+
+
+class TestStoryStartTime(unittest.TestCase):
+    """Regression: a non-datetime story epoch (author error in a code story)
+    used to reach GameDateTime raw and crash the game clock at launch
+    ('int' object has no attribute 'hour'); it is now ignored in favor of
+    the fallback start time."""
+
+    def test_datetime_epoch_is_used(self):
+        config = StoryConfig()
+        config.epoch = datetime.datetime(2026, 1, 2, 3, 4, 5)
+        fallback = datetime.datetime(2000, 1, 1)
+        self.assertEqual(datetime.datetime(2026, 1, 2, 3, 4, 5),
+                         tale.driver._story_start_time(config, fallback))
+
+    def test_unset_epoch_falls_back(self):
+        config = StoryConfig()
+        fallback = datetime.datetime(2000, 1, 1)
+        self.assertEqual(fallback, tale.driver._story_start_time(config, fallback))
+
+    def test_non_datetime_epoch_falls_back(self):
+        config = StoryConfig()
+        fallback = datetime.datetime(2000, 1, 1)
+        for junk in (100, 0, "2026-01-02T03:04:05", "garbage", "", ["x"], {"x": 1}):
+            config.epoch = junk
+            self.assertEqual(fallback, tale.driver._story_start_time(config, fallback),
+                             msg="epoch %r should be ignored" % (junk,))
+
+    def test_game_clock_constructs_with_junk_epoch(self):
+        # the original crash site: GameDateTime received the raw junk value
+        config = StoryConfig()
+        config.epoch = 100
+        start = tale.driver._story_start_time(config, datetime.datetime.now())
+        clock = tale.util.GameDateTime(start, config.gametime_to_realtime)
+        self.assertIsInstance(clock.clock, datetime.datetime)
 
 
 if __name__ == "__main__":
