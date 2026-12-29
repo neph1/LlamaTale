@@ -5,18 +5,27 @@ from tale.base import Exit
 from tale.coord import Coord
 from tale.dungeon.DungeonEntrance import DungeonEntrance
 from tale.load_items import load_item
-from tale.parse_utils import location_from_json, opposite_direction
+from tale.parse_utils import location_from_json, opposite_direction, _maybe_attach_trap
 
 
-def load_locations(json_file: dict) -> Tuple[dict, list]:
-    """
-        Loads locations from supplied json file and generates exits connecting them
-        Returns dict of locations, list of exits
-    """
+def _attach_saved_trap(mudobj, data: dict) -> None:
+    """Attach a saved "trap" block to a rebuilt object. Traps that no longer
+    validate are skipped with a warning instead of aborting the whole load
+    (e.g. an OPEN trap saved on a Door exit that is rebuilt as a plain Exit)."""
+    try:
+        _maybe_attach_trap(mudobj, data)
+    except ValueError as exc:
+        print("warning: skipping trap that no longer validates on load: %s" % exc)
+
+
+def parse_zone_locations(json_file: dict) -> Tuple[dict, dict, dict]:
+    """Parse one zone's JSON into ``(zones, locations, temp_exits)`` without
+    connecting any exits. Exit pairing is deferred to :func:`connect_zone_exits`
+    so that exits may target locations parsed from *other* zones (cross-zone
+    exits); callers loading multiple zones merge the returned dicts and connect
+    once at the end."""
     locations = {}
-    exits = []
     temp_exits = {}
-    parsed_exits = []
     zones = {}
     zone1 = zone.Zone.from_json(json_file)
     zones[json_file['name']] = zone1
@@ -27,25 +36,40 @@ def load_locations(json_file: dict) -> Tuple[dict, list]:
             location.world_location = Coord(loc['world_location'][0], loc['world_location'][1], loc['world_location'][2])
         locations[name] = location
         zone1.add_location(location)
-        loc_exits = loc['exits']
-        for loc_exit in loc_exits:
+        for loc_exit in loc.get('exits', []):
             temp_exits.setdefault(name,{})[loc_exit['name']] = loc_exit
-        
+
         if loc.get('items', None):
             for item in loc['items']:
                 loaded_item = load_item(item)
                 location.insert(loaded_item, None)
+    return zones, locations, temp_exits
 
+
+def connect_zone_exits(locations: dict, temp_exits: dict) -> list:
+    """Pair up raw exit dicts collected by :func:`parse_zone_locations` and bind
+    them. ``locations`` and ``temp_exits`` may span several zones (merged by the
+    caller), which is what makes cross-zone exits loadable. Raises ValueError
+    with a clear message when an exit references an unknown location or lacks a
+    reverse exit, instead of a bare KeyError."""
+    exits = []
+    parsed_exits = []
     for from_name, exits_dict in temp_exits.items():
-        from_loc = locations[from_name]
+        from_loc = locations.get(from_name)
+        if from_loc is None:
+            raise ValueError("exit source location '%s' not found" % from_name)
         for to_name, exit_to in exits_dict.items():
-            exit_from = temp_exits[to_name][from_name]
+            to_loc = locations.get(to_name)
+            if to_loc is None:
+                raise ValueError("exit from '%s' targets unknown location '%s'" % (from_name, to_name))
+            exit_from = temp_exits.get(to_name, {}).get(from_name)
+            if exit_from is None:
+                raise ValueError("exit from '%s' to '%s' has no reverse exit" % (from_name, to_name))
             if [exit_from, exit_to] in parsed_exits or [exit_to, exit_from] in parsed_exits:
                 continue
-            to_loc = locations[to_name]
-            
+
             directions = [to_name]
-            
+
             return_directions = [from_name]
             direction = exit_to.get('direction', '')
             return_direction = exit_from.get('direction', '')
@@ -57,26 +81,46 @@ def load_locations(json_file: dict) -> Tuple[dict, list]:
             if exit_to.get('type', '') == 'DungeonEntrance':
                 exit1 = DungeonEntrance(directions=directions,
                                         target_location=to_loc,
-                                        short_descr=exit_to['short_descr'], 
+                                        short_descr=exit_to['short_descr'],
                                         long_descr=exit_to['long_descr'],
                                         enter_msg=exit_to.get('enter_msg', 'You enter a dungeon.'))
                 exits.append(exit1)
                 exit1.bind(from_loc)
+                _attach_saved_trap(exit1, exit_to)
                 exit2 = Exit(directions=return_directions,
                              target_location=from_loc,
-                             short_descr=exit_from['short_descr'], 
+                             short_descr=exit_from['short_descr'],
                              long_descr=exit_from['long_descr'])
                 exits.append(exit2)
                 exit2.bind(to_loc)
+                _attach_saved_trap(exit2, exit_from)
 
             else:
-                exits.append(Exit.connect(from_loc=from_loc,
+                exit1, exit2 = Exit.connect(from_loc=from_loc,
                                         directions=directions,
-                                        short_descr=exit_to['short_descr'], 
+                                        short_descr=exit_to['short_descr'],
                                         long_descr=exit_to['long_descr'],
                                         to_loc=to_loc,
-                                        return_short_descr=exit_from['short_descr'], 
+                                        return_short_descr=exit_from['short_descr'],
                                         return_long_descr=exit_from['long_descr'],
-                                        return_directions=return_directions))
+                                        return_directions=return_directions)
+                exits.append((exit1, exit2))
+                _attach_saved_trap(exit1, exit_to)
+                _attach_saved_trap(exit2, exit_from)
             parsed_exits.append([exit_from, exit_to])
+    return exits
+
+
+def load_locations(json_file: dict) -> Tuple[dict, list]:
+    """
+        Loads locations from supplied json file and generates exits connecting them
+        Returns dict of locations, list of exits
+
+        Single-zone convenience wrapper. Stories spanning multiple zones should
+        call :func:`parse_zone_locations` per zone and then
+        :func:`connect_zone_exits` once with the merged results, so cross-zone
+        exits resolve.
+    """
+    zones, locations, temp_exits = parse_zone_locations(json_file)
+    exits = connect_zone_exits(locations, temp_exits)
     return zones, exits

@@ -27,12 +27,12 @@ class IoUtil():
             headers = json.loads(backend_config['OPENAI_HEADERS'])
             headers['Authorization'] = f"Bearer {backend_config['OPENAI_API_KEY']}"
             self.headers = headers
-            self.io_adapter = LlamaCppAdapter(self.url, backend_config['STREAM_ENDPOINT'], config.get('USER_START', ''), config.get('USER_END', ''), config.get('SYSTEM_START', ''), config.get('PROMPT_END', ''))
+            self.io_adapter = LlamaCppAdapter(self.url, backend_config['STREAM_ENDPOINT'], config.get('USER_START', ''), config.get('USER_END', ''), config.get('SYSTEM_START', ''), config.get('PROMPT_END', ''), config.get('PRE_PROMPT', ''))
         else:
             if 'API_PASSWORD' in backend_config and backend_config['API_PASSWORD']:
                 headers['Authorization'] = f"Bearer {backend_config['API_PASSWORD']}"
             self.headers = headers
-            self.io_adapter = KoboldCppAdapter(self.url, backend_config['STREAM_ENDPOINT'], backend_config['DATA_ENDPOINT'], config.get('USER_START', ''), config.get('USER_END', ''), config.get('SYSTEM_START', ''), config.get('PROMPT_END', ''))
+            self.io_adapter = KoboldCppAdapter(self.url, backend_config['STREAM_ENDPOINT'], backend_config['DATA_ENDPOINT'], config.get('USER_START', ''), config.get('USER_END', ''), config.get('SYSTEM_START', ''), config.get('PROMPT_END', ''), config.get('PRE_PROMPT', ''))
 
         self.stream = backend_config['STREAM']
 
@@ -60,18 +60,27 @@ class IoUtil():
         Some servers reject ``strict: true`` — if so, retries once without strict mode.
         On JSON parse/validation failure (e.g. output truncated by max_tokens), retries
         with a fresh request — truncation is transient and a re-roll often completes.
+
+        Backends that don't honor ``response_format`` (e.g. kobold_cpp) get the
+        JSON schema appended to the prompt text instead, so the model still sees
+        the required structure.
         """
         schema = model.model_json_schema()
+        if self.io_adapter is not None and not getattr(self.io_adapter, 'supports_json_schema', True):
+            prompt = prompt + '\nRespond only with JSON matching this schema:\n' + json.dumps(schema)
         last_exc = None
         for strict in (True, False):
-            request_body['response_format'] = {
-                'type': 'json_schema',
-                'json_schema': {
-                    'name': model.__name__,
-                    'strict': strict,
-                    'schema': schema,
-                },
-            }
+            if self.io_adapter is None or getattr(self.io_adapter, 'supports_json_schema', True):
+                request_body['response_format'] = {
+                    'type': 'json_schema',
+                    'json_schema': {
+                        'name': model.__name__,
+                        'strict': strict,
+                        'schema': schema,
+                    },
+                }
+            else:
+                request_body.pop('response_format', None)
             for attempt in range(retries + 1):
                 try:
                     text = self.synchronous_request(request_body, prompt=prompt, context=context)

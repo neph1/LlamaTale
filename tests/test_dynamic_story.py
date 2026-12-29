@@ -78,3 +78,32 @@ class TestDynamicStory():
         assert(story.check_setting('steampunk') == '')
         assert(story.check_setting('cyberpunk') == '')
         assert(story.check_setting('western') == '')
+
+
+class TestCatalogueNamelessEntries():
+    """Catalogue entries without a 'name' key (e.g. raw race dicts loaded from
+    tale.races, where the name is the dict key) must not crash the catalogue
+    methods -- previously every method did unconditional entry['name'] access
+    and raised KeyError."""
+
+    def test_add_and_get_creature_with_nameless_entries(self):
+        story = DynamicStory()
+        catalogue = story._catalogue
+        catalogue._creatures = [{"body": "humanoid", "hp": 5},   # nameless race dict
+                                {"name": "goblin", "type": "Mob"}]
+        assert catalogue.get_creature("goblin") == {"name": "goblin", "type": "Mob"}
+        assert catalogue.get_creature("human") is None      # nameless entries never match
+        assert catalogue.add_creature({"name": "orc", "type": "Mob"}) is True
+        assert catalogue.add_creature({"name": "goblin", "type": "Mob"}) is False  # duplicate
+        assert catalogue.add_creature({"body": "quadruped"}) is True   # nameless add: no crash
+
+    def test_add_and_get_item_with_nameless_entries(self):
+        story = DynamicStory()
+        catalogue = story._catalogue
+        catalogue._items = [{"value": 3},                    # nameless entry
+                            {"name": "sword", "type": "Weapon"}]
+        assert catalogue.get_item("sword") == {"name": "sword", "type": "Weapon"}
+        assert catalogue.get_item("potion") is None
+        assert catalogue.add_item({"name": "potion"}) is True
+        assert catalogue.add_item({"name": "sword"}) is False   # duplicate
+        assert catalogue.add_item({"value": 1}) is True          # nameless add: no crash

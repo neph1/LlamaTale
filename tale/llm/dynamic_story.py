@@ -187,12 +187,17 @@ class DynamicStory(StoryBase):
         return self._catalogue
 
     def neighbors_for_location(self, location: Location) -> dict:
-        """ Return a dict of neighboring locations for a given location."""
+        """ Return a dict of neighboring locations for a given location.
+
+        Only directions that actually contain another location are included.
+        """
         neighbors = dict() # type: dict[str, Location]
         for dir in ['north', 'east', 'south', 'west', 'up', 'down']:
-            dir_coord = parse_utils.coordinates_from_direction(location.world_location, dir)
-            coord = location.world_location.add(dir_coord)
-            neighbors[dir] = self._world._grid.get(coord.as_tuple(), None)
+            # coordinates_from_direction returns the absolute neighbor coordinate
+            coord = parse_utils.coordinates_from_direction(location.world_location, dir)
+            neighbor = self._world._grid.get(coord.as_tuple(), None)
+            if neighbor is not None and neighbor is not location:
+                neighbors[dir] = neighbor
         return neighbors
     
     def save(self, save_name: str = '', allow_absolute: bool = False) -> None:
@@ -238,7 +243,6 @@ class DynamicStory(StoryBase):
             story["zones"][zone.name] = zone.get_info()
             story["zones"][zone.name]["name"] = zone.name
             story["zones"][zone.name]["locations"] = parse_utils.save_locations(zone.locations.values())
-        print(story)
         return story
 
     
@@ -377,16 +381,20 @@ class Catalogue():
         self._creatures =[] # type: list[dict]
 
     def add_item(self, item: dict) -> bool:
-        for world_item in self._items:
-            if item['name'] == world_item['name']:
-                return False
+        name = item.get('name')
+        if name is not None:
+            for world_item in self._items:
+                if world_item.get('name') == name:
+                    return False
         self._items.append(item)
         return True
-    
+
     def add_creature(self, creature: dict) -> bool:
-        for world_creature in self._creatures:
-            if creature['name'] == world_creature['name']:
-                return False
+        name = creature.get('name')
+        if name is not None:
+            for world_creature in self._creatures:
+                if world_creature.get('name') == name:
+                    return False
         self._creatures.append(creature)
         return True
     
@@ -398,12 +406,12 @@ class Catalogue():
     
     def get_item(self, name: str) -> dict:
         for item in self._items:
-            if item['name'] == name:
+            if item.get('name') == name:
                 return item
             
     def get_creature(self, name: str) -> dict:
         for creature in self._creatures:
-            if creature['name'] == name:
+            if creature.get('name') == name:
                 return creature
     
     def to_json(self) -> dict:

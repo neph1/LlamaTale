@@ -2,13 +2,13 @@ import random
 from typing import List
 from tale import lang
 from tale import wearable
-from tale.base import Living, Location, Exit, Item, Stats, Weapon
+from tale.base import Living, Location, Exit, Item, Stats, Weapon, _limbo
 from tale.coord import Coord
 from tale.equip_npcs import equip_npc
 from tale.item_spawner import ItemSpawner
 from tale.items import generic
 from tale.llm.LivingNpc import LivingNpc
-from tale.load_items import load_item
+from tale.load_items import load_item, _insert
 from tale.skills.magic import MagicType
 from tale.npc_defs import StationaryMob, StationaryNpc, Trader
 from tale.races import BodyType, UnarmedAttack
@@ -17,6 +17,7 @@ from tale.scenario import Beat, load_beats
 from tale.story import GameMode, MoneyType, TickMethod, StoryConfig
 from tale.combat import parse_combat_type
 from tale.story_context import StoryContext
+from tale.skills.skills import SkillType
 from tale.skills.weapon_type import WeaponType
 import json
 import re
@@ -47,6 +48,14 @@ def location_from_json(json_object: dict):
     from tale import stealth
     location = Location(name=json_object['name'], descr=json_object.get('descr', ''))
     location.built = json_object.get('built', True)
+    indoors = json_object.get('indoors')
+    if isinstance(indoors, bool):
+        location.indoors = indoors
+    elif isinstance(indoors, str) and indoors.strip().lower() in ('true', 'false'):
+        location.indoors = indoors.strip().lower() == 'true'
+    short_descr = json_object.get('short_descr')
+    if short_descr:
+        location.short_description = short_descr
     _maybe_attach_trap(location, json_object)
     location.concealment = stealth.clamp_concealment(json_object.get('concealment', 0))
     return location
@@ -149,7 +158,10 @@ def load_npc(npc: dict, name: str = None, npc_type: str = 'Mob', roaming = False
     new_npc.autonomous = npc.get('autonomous', False)
     new_npc.aggressive = npc.get('aggressive', False)
 
-    if npc.get('items', None):
+    # traders already received their items as shop stock via setup_shop_items
+    # (which fills the inventory); inserting them again would duplicate every
+    # item
+    if npc.get('items', None) and not isinstance(new_npc, Trader):
         for item in npc['items']:
             loaded_item = None
             if item['name'] in world_items:
@@ -257,16 +269,6 @@ def save_story_config(config: StoryConfig) -> dict:
     json_file['include_memories'] = config.include_memories
     return json_file
 
-
-def _insert(new_item: Item, locations, location: str):
-    location_parts = location.split('.')
-    if len(location_parts) == 2:
-        zone = locations.get(location_parts[0])
-        loc = zone.get_location(location_parts[1])
-    else:
-        loc = locations.get(location)
-    if loc:
-        loc.insert(new_item, None)
 
 def remove_special_chars(message: str):
     return re.sub('[^A-Za-z0-9 .,_\'\"]+', '', message)
@@ -540,10 +542,12 @@ def save_npcs(creatures: list) -> dict:
         stored_npc['items'] = save_items(npc.inventory)
 
         if isinstance(npc, StationaryMob):
-            stored_npc['type'] = 'Npc'
-            
-        elif isinstance(npc, StationaryNpc):
             stored_npc['type'] = 'Mob'
+        elif isinstance(npc, LivingNpc):
+            # StationaryNpc, Trader/Shopkeeper and other LivingNpc subclasses
+            # all load back through the 'Npc' branch of load_npc (traders are
+            # re-identified by their occupation there)
+            stored_npc['type'] = 'Npc'
         if npc.stats:
             stored_npc['race'] = npc.stats.race
             stored_npc['gender'] = lang.gender_string(npc.gender)
@@ -617,7 +621,7 @@ def load_stats(json_stats: dict) -> Stats:
         json_skills = json_stats['skills'] # type: dict
         for skill in json_skills.keys():
             int_skill = int(skill)
-            stats.skills[WeaponType(int_skill)] = json
+            stats.skills.set(SkillType(int_skill), json_skills[skill])
     return stats
     
 def save_items(items: List[Item]) -> list[dict]:
@@ -629,6 +633,12 @@ def save_items(items: List[Item]) -> list[dict]:
         
         if item_type == 'Food' or item_type == 'Drink':
             json_item['poisoned'] = item.poisoned
+        # traps live in story_data under the "trap" key (tale/traps.py TRAP_KEY);
+        # serialize the block so they survive a save/load round-trip.
+        # (TrapItem.to_dict already includes it.)
+        trap = item.story_data.get('trap')
+        if trap and 'trap' not in json_item:
+            json_item['trap'] = trap
         json_items.append(json_item)
     return json_items
 
@@ -636,20 +646,33 @@ def save_locations(locations: List[Location]) -> dict:
     json_locations = []
     for location in locations:
         json_location = {}
-        json_location['name'] = location.name.capitalize()
+        json_location['name'] = location.name
         json_location['descr'] = location.description
         json_location['short_descr'] = location.short_description
         json_location['exits'] = []
         json_location['world_location'] = location.world_location.as_tuple()
         json_location['built'] = location.built
+        json_location['indoors'] = location.indoors
         json_location['concealment'] = location.concealment
+        trap = location.story_data.get('trap')
+        if trap:
+            json_location['trap'] = trap
         exits = []
         for exit in location.exits.values():
             json_exit = {}
-            json_exit['name'] = exit.name.capitalize()
+            # the exit's own name is lowercased by MudObject; the pairing key
+            # on load is the target location's name, which preserves case
+            target = exit.target
+            if target is None or target is _limbo:
+                json_exit['name'] = exit._target_str or exit.name
+            else:
+                json_exit['name'] = target.name
             json_exit['short_descr'] = exit.short_description
             json_exit['long_descr'] = exit.description
             json_exit['direction'] = next(iter(exit.aliases)) if exit.aliases else '' # not pretty, but works
+            trap = exit.story_data.get('trap')
+            if trap:
+                json_exit['trap'] = trap
             exits.append(json_exit)
         json_location['exits'] = list({exit['name']: exit for exit in exits}.values())
         json_location['items'] = save_items(location.items)

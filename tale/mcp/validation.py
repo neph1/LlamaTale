@@ -43,6 +43,9 @@ def validate_zone(zone: dict) -> Tuple[Optional[Zone], Optional[str]]:
     error = _require_name(zone, "zone")
     if error:
         return None, error
+    description = zone.get("description")
+    if not isinstance(description, str) or not description.strip():
+        return None, "missing required field 'description' (a non-empty string) for zone"
     try:
         z = Zone.from_json(zone)
     except Exception as exc:
@@ -54,8 +57,11 @@ def validate_location(location: dict) -> Tuple[Optional[Location], Optional[str]
     """Validate and create a Location from a dict.
 
     The dict needs at least a ``name`` and optionally ``descr``, ``short_descr``,
-    ``world_location`` (a 3-tuple) and ``items``. Returns ``(location, None)`` on
-    success, or ``(None, error_message)`` on failure.
+    ``world_location`` (a 3-tuple), ``indoors``, ``concealment`` and ``items``.
+    ``npcs`` and ``exits`` are handled by StoryManager.add_location (they need
+    the live story for catalogue lookups and exit target resolution).
+    Returns ``(location, None)`` on success, or ``(None, error_message)`` on
+    failure.
     """
     error = _require_name(location, "location")
     if error:
@@ -70,10 +76,27 @@ def validate_location(location: dict) -> Tuple[Optional[Location], Optional[str]
         if world_location:
             loc.world_location = Coord(world_location[0], world_location[1], world_location[2])
         loc.built = location.get("built", True)
-        for item in location.get("items", []):
-            item = validate_item(item)
-            if isinstance(item, dict):
-                loc.insert(load_item(item), None)
+        indoors = location.get("indoors")
+        if indoors is not None:
+            if isinstance(indoors, bool):
+                loc.indoors = indoors
+            elif isinstance(indoors, str) and indoors.strip().lower() in ("true", "false"):
+                loc.indoors = indoors.strip().lower() == "true"
+            else:
+                raise ValueError("indoors must be a boolean or a 'true'/'false' string")
+        concealment = location.get("concealment")
+        if concealment is not None:
+            from tale import stealth
+            loc.concealment = stealth.clamp_concealment(concealment)
+        for item_dict in location.get("items", []):
+            if isinstance(item_dict, str):
+                # LLM-generated location dicts often list plain item names;
+                # normalize them like LocationResponse._add_items does
+                item_dict = {"name": item_dict, "type": "Other"}
+            item_obj, item_error = validate_item(item_dict)
+            if item_error:
+                return None, item_error
+            loc.insert(item_obj, None)
     except Exception as exc:
         return None, f"failed to build Location: {exc}"
     return loc, None

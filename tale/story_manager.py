@@ -12,13 +12,14 @@ server depends on.
 'Tale' mud driver, mudlib and interactive fiction framework
 """
 
+import enum
 import os
 import random
 import threading
 import weakref
 from typing import Optional
 
-from tale import pubsub
+from tale import pubsub, mud_context
 from tale.base import Item, Living, Location, Exit, Door
 from tale.combat import lethality_guidance, parse_combat_type
 from tale.effects import EffectRunner
@@ -107,6 +108,19 @@ def _read_template(filename: str) -> str:
         return ""
 
 
+def _coerce_enum_field(field: str, value: str, enum_type) -> enum.Enum:
+    """Coerce a string to the enum type of a config field. Accepts the member
+    name or value, case-insensitive, so JSON/MCP clients can set enum-typed
+    fields (``money_type``, ``server_tick_method``, ``server_mode``) without
+    poisoning the config with a plain string. Raises ValueError for unknown
+    values."""
+    for member in enum_type:
+        if value.upper() == member.name or value.lower() == str(member.value).lower():
+            return member
+    raise ValueError("invalid value %r for config field %r (expected one of: %s)"
+                     % (value, field, ", ".join(m.name for m in enum_type)))
+
+
 class StoryManager:
     """Modification layer over a :class:`~tale.llm.dynamic_story.DynamicStory`.
 
@@ -131,6 +145,7 @@ class StoryManager:
         # Stage 2: a manager-owned ring buffer of wiretap events, subscribed to
         # the live world's wiretap topics so an agent can poll what is happening.
         self._events = StoryEvents(maxlen=500)
+        self._wiretap_topics = set()  # names of the wiretap topics we subscribed to
         self._subscribe_events()
         # typed story events drive beat goal completion (tale/scenario.py)
         self._beat_events = _BeatEventListener(self)
@@ -166,13 +181,19 @@ class StoryManager:
         locations/NPCs appear.
         """
         for location in self._story._world._locations.values():
-            location.get_wiretap().subscribe(self._events)
+            tap = location.get_wiretap()
+            tap.subscribe(self._events)
+            self._wiretap_topics.add(tap.name)
         for npc in self._story.world.npcs.values():
-            npc.get_wiretap().subscribe(self._events)
+            tap = npc.get_wiretap()
+            tap.subscribe(self._events)
+            self._wiretap_topics.add(tap.name)
         driver = self._driver
         if driver:
             for conn in driver.all_players.values():
-                conn.player.get_wiretap().subscribe(self._events)
+                tap = conn.player.get_wiretap()
+                tap.subscribe(self._events)
+                self._wiretap_topics.add(tap.name)
 
     def poll_events(self, since: int = 0) -> list:
         """Wiretap events with ``index > since`` (newest last).
@@ -180,7 +201,18 @@ class StoryManager:
         Each event is ``{"index", "time", "kind", "source", "text"}`` where
         ``kind`` is ``"wiretap-location"`` or ``"wiretap-living"``. Poll with
         the highest ``index`` you have seen to avoid re-reading old events.
+
+        Pending events on the subscribed wiretap topics are delivered first:
+        ``Location.tell``/``Living.tell`` send store-and-forward, and without
+        a driver tick loop calling ``pubsub.sync()`` they would never reach
+        the listener (e.g. in the driver-less in-process MCP server). Only
+        the wiretap topics are synced here -- never the ``driver-*`` topics,
+        whose events may only be executed by the driver loop.
         """
+        for name in list(self._wiretap_topics):
+            tap = pubsub.all_topics.get(name)
+            if tap is not None:
+                tap.sync()
         return self._events.since(since)
 
     def reset_events(self) -> None:
@@ -277,7 +309,9 @@ class StoryManager:
 
     def set_config(self, **fields) -> None:
         """Set the given config fields. ``supported_modes`` accepts a list of
-        mode names; ``context`` accepts a base-story string. When
+        mode names; ``context`` accepts a base-story string. Enum-typed fields
+        (``money_type``, ``server_tick_method``, ``server_mode``) accept the
+        member name or value as a string, case-insensitive. When
         ``combat_type`` is given without ``lethal``, lethality defaults to the
         tone's ``lethal_by_default`` (True for free text), matching
         :func:`tale.parse_utils.load_story_config`."""
@@ -293,6 +327,9 @@ class StoryManager:
             lethal = fields.pop("lethal", None)
             for key, value in fields.items():
                 if hasattr(config, key):
+                    current = getattr(config, key)
+                    if isinstance(current, enum.Enum) and isinstance(value, str):
+                        value = _coerce_enum_field(key, value, type(current))
                     setattr(config, key, value)
             if combat_type is not None:
                 ok, error = self._apply_combat_type(combat_type, lethal)
@@ -397,7 +434,11 @@ class StoryManager:
         """Add a location (given as a dict) to a zone.
 
         The dict needs at least a ``name`` and optionally ``descr``,
-        ``short_descr``, ``world_location`` (a 3-tuple) and ``items``.
+        ``short_descr``, ``world_location`` (a 3-tuple), ``indoors``,
+        ``concealment``, ``items``, ``npcs`` and ``exits``. ``npcs`` are built
+        like add_world_npc dicts and placed in the location; ``exits`` are bound
+        like set_exits (missing targets are created). These fields are advertised
+        by the location template and were previously silently ignored.
 
         By setting ``built`` to ``False`` in the dict, the location is 'open ended' and LlamaTale
         can generate new content and exits for it as a player enters. Consider doing this for
@@ -410,10 +451,29 @@ class StoryManager:
             loc, error = validate_location(location)
             if error:
                 return False, error
+            npcs = []
+            seen = set()
+            for npc_dict in location.get('npcs', []):
+                npc, npc_error = validate_npc(npc_dict, world_items=self._story.catalogue.get_items())
+                if npc_error:
+                    return False, npc_error
+                # live NPCs are keyed by name; refuse duplicates up front so a
+                # failed call adds nothing (same ghost-NPC class as spawn_npc)
+                if npc.name in seen or self.get_npc(npc.name):
+                    return False, f"a live npc named '{npc.name}' already exists"
+                seen.add(npc.name)
+                npcs.append(npc)
             if zone and self._zone(zone) is None:
                 return False, f"zone '{zone}' not found"
             if not self._story.add_location(loc, zone):
                 return False, f"location '{loc.name}' already exists"
+            for npc in npcs:
+                loc.insert(npc, None)
+                self._story.world.add_npc(npc)
+            if location.get('exits'):
+                zone_name = zone or next(iter(self._story._zones), '')
+                if not self.set_exits(zone_name, loc.name, location['exits']):
+                    return False, f"failed to bind exits for location '{loc.name}'"
             self._subscribe_events()   # subscribe to the new location's wiretap
             return True, ""
 
@@ -451,6 +511,15 @@ class StoryManager:
         return exit in the opposite direction. This is also the format that
         ``save_locations``/``load_locations`` round-trip.
         """
+        try:
+            return self._set_exits(zone, name, exits)
+        except LocationIntegrityError as exc:
+            # e.g. a self-loop exit or a colliding exit alias: respond with a
+            # warning instead of raising through the MCP tool
+            print("warning: set_exits on '%s' in zone '%s' failed: %s" % (name, zone, exc))
+            return False
+
+    def _set_exits(self, zone: str, name: str, exits: list) -> bool:
         with self._lock:
             if self._zone(zone) is None:
                 return False
@@ -534,7 +603,7 @@ class StoryManager:
         with self._lock:
             items = self._story.catalogue._items
             for i, item in enumerate(items):
-                if item['name'] == name:
+                if item.get('name') == name:
                     del items[i]
                     return True
             return False
@@ -544,7 +613,7 @@ class StoryManager:
         with self._lock:
             creatures = self._story.catalogue._creatures
             for i, creature in enumerate(creatures):
-                if creature['name'] == name:
+                if creature.get('name') == name:
                     del creatures[i]
                     return True
             return False
@@ -552,7 +621,12 @@ class StoryManager:
     # -- world contents (live objects) ------------------------------------------
 
     def spawn_npc(self, creature_name: str, zone: str, location_name: str) -> bool:
-        """Spawn a live NPC (from the catalogue) in a location."""
+        """Spawn a live NPC (from the catalogue) in a location.
+
+        Returns False when a live NPC with the same name already exists:
+        names are the identity of live NPCs (world.add_npc refuses duplicate
+        registrations), and spawning one anyway would leave an unregistered
+        ghost NPC in the location."""
         with self._lock:
             creature = self._story.catalogue.get_creature(creature_name)
             if not creature:
@@ -562,8 +636,9 @@ class StoryManager:
                 return False
             npcs = parse_utils.load_npcs([creature], world_items=self._story.catalogue.get_items())
             npc = next(iter(npcs.values()))
+            if not self._story.world.add_npc(npc):
+                return False
             location.insert(npc, None)
-            self._story.world.add_npc(npc)
             self._subscribe_events()   # subscribe to the new NPC's wiretap
             return True
 
@@ -794,16 +869,25 @@ class StoryManager:
             })
         world_location = location.world_location
         neighbors = self._story.neighbors_for_location(location)
+        neighbor_info = {}
+        for direction, neighbor in neighbors.items():
+            neighbor_zone = self._story.find_zone(neighbor.name)
+            neighbor_info[direction] = {
+                "zone": neighbor_zone.name if neighbor_zone else "",
+                "name": neighbor.name,
+            }
         return {
             "name": location.name,
             "description": location.description,
             "short_descr": location.short_description,
             "indoors": location.indoors,
             "world_location": list(world_location.as_tuple()) if world_location else [0, 0, 0],
-            "exits": {direction: exit.target.name for direction, exit in location.exits.items()},
+            "exits": {direction: exit.target.name
+                      for exit in set(location.exits.values())
+                      for direction in (exit.aliases or {exit.name})},
             "livings": livings,
             "items": items,
-            "neighbors": {direction: {"zone": zone, "name": location.name} for direction, loc in neighbors.items()},
+            "neighbors": neighbor_info,
         }
 
     def get_story_state(self) -> dict:
@@ -848,7 +932,12 @@ class StoryManager:
 
     def get_world_map(self) -> dict:
         """{zone_name: {location_name: {indoors, npc_count, item_count,
-        exits:[directions]}}} - a compact map of the whole world."""
+        exits:[directions]}}} - a compact map of the whole world.
+
+        Exits are listed once per exit by their direction aliases (an exit
+        whose only direction is its name lists that name); previously the raw
+        exits-dict keys were listed, which included the target-name alias of
+        every exit alongside its direction."""
         result = {}
         for zone_name, zone in self._story._zones.items():
             locations = {}
@@ -857,7 +946,9 @@ class StoryManager:
                     "indoors": location.indoors,
                     "npc_count": len(location.livings),
                     "item_count": len(location.items),
-                    "exits": sorted(location.exits.keys()),
+                    "exits": sorted({direction
+                                     for exit in set(location.exits.values())
+                                     for direction in (exit.aliases or {exit.name})}),
                 }
             result[zone_name] = locations
         return result
@@ -887,9 +978,13 @@ class StoryManager:
 
         Uses the location's stored name (case as created) so the driver's
         start-location lookup finds it after a save/load round-trip.
+        Warns (but still sets) when the location does not exist yet -- it may
+        be created later, so this is not treated as an error.
         """
         with self._lock:
             _zone_obj, location = self._zone_location(zone, name)
+            if location is None:
+                print("warning: start location '%s.%s' not found; setting it anyway" % (zone, name))
             location_name = location.name if location else name
             location = f"{zone}.{location_name}"
             self._story.config.startlocation_player = location
@@ -920,65 +1015,97 @@ class StoryManager:
 
         Reads ``world.json``, ``story_config.json`` and (if present) ``llm_cache.json``
         from ``path`` and rebuilds the story's zones, locations, catalogue, live
-        NPCs/items and spawners in place.
+        NPCs/items and spawners in place. Raises ValueError with a clear message
+        when ``path`` does not contain a saved story (previously this surfaced
+        as a cryptic KeyError from the silent empty-dict load_json), or when the
+        saved data is invalid; a failed load leaves the current state untouched.
         """
+        if not (os.path.isfile(os.path.join(path, 'world.json'))
+                and os.path.isfile(os.path.join(path, 'story_config.json'))):
+            raise ValueError("no saved story found at '%s' (expected world.json and story_config.json)" % path)
         with self._lock:
-            from tale.llm.dynamic_story import WorldInfo, Catalogue, load_authored_beats
-            from tale.parse import parse_locations
-            import tale.llm.llm_cache as llm_cache
-
             world = parse_utils.load_json(os.path.join(path, 'world.json'))
             config = parse_utils.load_story_config(parse_utils.load_json(os.path.join(path, 'story_config.json')))
 
-            # reset state and rebuild from the saved files
-            self._story._zones = dict()
-            self._story._world = WorldInfo()
-            self._story._catalogue = Catalogue()
-            self._story.config = config
+            # snapshot the current state so a failed load leaves it untouched
+            previous = (self._story._zones, self._story._world,
+                        self._story._catalogue, self._story.config)
+            try:
+                self._load_world(world, config, path)
+            except Exception as exc:
+                self._story._zones, self._story._world, \
+                    self._story._catalogue, self._story.config = previous
+                raise ValueError("failed to load story from '%s': %s" % (path, exc)) from exc
 
-            for zone_json in world.get('zones', {}).values():
-                zones, _exits = parse_locations.load_locations(zone_json)
-                for zname, z in zones.items():
-                    self._story.add_zone(z)
-                    for loc in z.locations.values():
-                        self._story.add_location(loc, zname)
+    def _load_world(self, world: dict, config, path: str) -> None:
+        """Rebuild the story state in place from parsed world/config dicts.
 
-            catalogue = world.get('catalogue', {})
-            if catalogue.get('creatures'):
-                self._story._catalogue._creatures = catalogue['creatures']
-            if catalogue.get('items'):
-                self._story._catalogue._items = catalogue['items']
+        Resets zones/world/catalogue/config first, so any exception leaves the
+        story partially rebuilt; :meth:`load` snapshots the previous state and
+        rolls back around this call."""
+        from tale.llm.dynamic_story import WorldInfo, Catalogue, load_authored_beats
+        from tale.parse import parse_locations
+        import tale.llm.llm_cache as llm_cache
 
-            worldinfo = world.get('world', {})
-            if worldinfo.get('items'):
-                self._story._world.items = load_items(worldinfo['items'].values(), self._story.locations)
-            if worldinfo.get('npcs'):
-                self._story._world.npcs = parse_utils.load_npcs(
-                    worldinfo['npcs'].values(), locations=self._story.locations,
-                    world_items=self._story.catalogue.get_items())
-            # WorldInfo.to_json() saves mob spawners under 'mob_spawners';
-            # some older files (and JsonStory) use 'spawners'
-            mob_spawners = worldinfo.get('mob_spawners') or worldinfo.get('spawners')
-            if mob_spawners:
-                self._story._world.mob_spawners = parse_utils.load_mob_spawners(
-                    mob_spawners, self._story.locations,
-                    self._story.catalogue.get_creatures(), self._story.catalogue.get_items())
-            if worldinfo.get('item_spawners'):
-                self._story._world.item_spawners = parse_utils.load_item_spawners(
-                    worldinfo['item_spawners'], self._story._zones, self._story.catalogue.get_items())
+        # reset state and rebuild from the saved files
+        self._story._zones = dict()
+        self._story._world = WorldInfo()
+        self._story._catalogue = Catalogue()
+        self._story.config = config
 
-            llm_cache_path = os.path.join(path, 'llm_cache.json')
-            if os.path.exists(llm_cache_path):
-                llm_cache.load(parse_utils.load_json(llm_cache_path))
-            self._subscribe_events()   # the world was rebuilt; subscribe to its wiretaps
+        # parse all zones first, then connect exits once across the merged
+        # locations, so exits may target locations in other zones
+        parsed_zones = {}
+        all_locations = {}
+        all_temp_exits = {}
+        for zone_json in world.get('zones', {}).values():
+            zones, locations, temp_exits = parse_locations.parse_zone_locations(zone_json)
+            parsed_zones.update(zones)
+            all_locations.update(locations)
+            for from_name, exits_dict in temp_exits.items():
+                all_temp_exits.setdefault(from_name, {}).update(exits_dict)
+        parse_locations.connect_zone_exits(all_locations, all_temp_exits)
+        for zname, z in parsed_zones.items():
+            self._story.add_zone(z)
+            for loc in z.locations.values():
+                self._story.add_location(loc, zname)
 
-            # install the authored beats only now that the world is rebuilt, so
-            # beat-boundary effects run against the new world (not the stale
-            # one); wire the runner and flush any effects that stayed pending
-            load_authored_beats(config)
-            if isinstance(config.context, StoryContext):
-                config.context.effect_runner = EffectRunner(self, story_context=config.context)
-                config.context.run_pending_effects()
+        catalogue = world.get('catalogue', {})
+        if catalogue.get('creatures'):
+            self._story._catalogue._creatures = catalogue['creatures']
+        if catalogue.get('items'):
+            self._story._catalogue._items = catalogue['items']
+
+        worldinfo = world.get('world', {})
+        if worldinfo.get('items'):
+            self._story._world.items = load_items(worldinfo['items'].values(), self._story.locations)
+        if worldinfo.get('npcs'):
+            self._story._world.npcs = parse_utils.load_npcs(
+                worldinfo['npcs'].values(), locations=self._story.locations,
+                world_items=self._story.catalogue.get_items())
+        # WorldInfo.to_json() saves mob spawners under 'mob_spawners';
+        # some older files (and JsonStory) use 'spawners'
+        mob_spawners = worldinfo.get('mob_spawners') or worldinfo.get('spawners')
+        if mob_spawners:
+            self._story._world.mob_spawners = parse_utils.load_mob_spawners(
+                mob_spawners, self._story.locations,
+                self._story.catalogue.get_creatures(), self._story.catalogue.get_items())
+        if worldinfo.get('item_spawners'):
+            self._story._world.item_spawners = parse_utils.load_item_spawners(
+                worldinfo['item_spawners'], self._story._zones, self._story.catalogue.get_items())
+
+        llm_cache_path = os.path.join(path, 'llm_cache.json')
+        if os.path.exists(llm_cache_path):
+            llm_cache.load(parse_utils.load_json(llm_cache_path))
+        self._subscribe_events()   # the world was rebuilt; subscribe to its wiretaps
+
+        # install the authored beats only now that the world is rebuilt, so
+        # beat-boundary effects run against the new world (not the stale
+        # one); wire the runner and flush any effects that stayed pending
+        load_authored_beats(config)
+        if isinstance(config.context, StoryContext):
+            config.context.effect_runner = EffectRunner(self, story_context=config.context)
+            config.context.run_pending_effects()
 
     # -- LLM-backed generation (optional; delegates to WorldBuilding, then
     #    applies the result to the story via the mutation API above) -----------
@@ -1244,6 +1371,8 @@ class StoryManager:
                 living = self._find_living(target)
                 if living is None:
                     return False, f"target '{target}' not found"
+                if living.location is not npc.location:
+                    return False, f"target '{target}' is not in the same location as '{name}'"
                 npc.tell_others(text, target=living, evoke=False)
             else:
                 npc.tell_others(text, evoke=False)
@@ -1262,6 +1391,8 @@ class StoryManager:
             target = self._find_living(target_name)
             if target is None:
                 return False, f"target '{target_name}' not found"
+            if mud_context.driver is None:
+                return False, "combat requires a running driver (none is installed in this process)"
             npc.start_attack(target)
             return True, ""
 
@@ -1285,6 +1416,14 @@ class StoryManager:
                 return False, "action dict needs an 'action' field"
             if not response.action:
                 return False, "action dict needs an 'action' field"
+            if response.action == 'take':
+                # respond with a clear error instead of silently doing nothing
+                # when the item is nowhere to be found (mirrors the executor's
+                # own lookup: item or target, location only, not inventory)
+                item_name = response.item or response.target
+                if item_name and npc.search_item(item_name, include_inventory=False,
+                                                 include_location=True) is None:
+                    return False, f"item '{item_name}' not found in '{npc.location.name}'"
             npc._parse_action(response)
             return True, ""
 
