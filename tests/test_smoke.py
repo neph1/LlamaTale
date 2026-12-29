@@ -8,8 +8,10 @@ the other tests.
 'Tale' mud driver, mudlib and interactive fiction framework
 Copyright by Irmen de Jong (irmen@razorvine.net)
 """
+import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -180,6 +182,45 @@ class TestNonlethalArenaSmokeTest(unittest.TestCase):
         # non-lethal combat: the dummy is knocked out at the hp floor of 1, never killed
         self.assertIn("is knocked out and yields.", result.stdout)
         self.assertNotIn("dies from their injuries", result.stdout)
+
+
+class TestJsonOnlyStorySmokeTest(unittest.TestCase):
+    """A JSON-only story folder (world.json + story_config.json, no story.py) must
+    launch and play end-to-end. Regression: the resources VFS and the zones loading
+    assumed a 'story'/'zones' package exists, so such stories (e.g. story packs
+    installed into stories/) crashed at driver startup."""
+
+    def test_json_only_story_launches(self):
+        repo_root = pathlib.Path(__file__).parent.parent.resolve()
+        fixture = repo_root / "tests" / "files" / "world_story"
+        with tempfile.TemporaryDirectory() as tmp:
+            game = pathlib.Path(tmp) / "json_only_story"
+            shutil.copytree(fixture, game, ignore=shutil.ignore_patterns("__pycache__"))
+            (game / "story.py").unlink()   # turn the fixture into a JSON-only story
+            # adapt the config for a standalone launch: no zones package to load,
+            # a preset player so no creation dialog is needed, and epoch 0 (the
+            # value save_story_config writes; the fixture's legacy epoch 100 is
+            # not a valid game clock start)
+            config_path = game / "story_config.json"
+            config = json.loads(config_path.read_text())
+            config["zones"] = []
+            config["player_name"] = "tester"
+            config["player_gender"] = "m"
+            config["epoch"] = 0
+            config_path.write_text(json.dumps(config))
+            script = pathlib.Path(tmp) / "script.txt"
+            script.write_text("look\nquit\ny\n")
+            # run in a temp cwd so the crash log and other artifacts don't pollute the repo
+            env = dict(os.environ, PYTHONPATH=str(repo_root) + os.pathsep + os.environ.get("PYTHONPATH", ""))
+            result = subprocess.run(
+                [sys.executable, "-m", "tale.smoketest",
+                 "--game", str(game), "--script", str(script), "--timeout", "60"],
+                cwd=tmp, env=env, capture_output=True, text=True, timeout=600)
+        self.assertEqual(0, result.returncode,
+                         msg="smoke test failed.\nstdout:\n%s\nstderr:\n%s" % (result.stdout, result.stderr))
+        self.assertIn("SMOKE TEST OK", result.stdout)
+        # the player actually arrived at the configured start location
+        self.assertIn("Cave entrance", result.stdout)
 
 
 if __name__ == '__main__':

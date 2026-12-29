@@ -197,6 +197,18 @@ class Deferred:
             del self.vargs
 
 
+def _story_resources_vfs(gamepath: pathlib.Path, story_module) -> vfs.VirtualFileSystem:
+    """Create the read-only resources VFS for the launched story.
+
+    Code stories (including zip-launched ones) serve resources from the
+    'story' package. A JSON-only story has no 'story' package, so its
+    resources are served from the story folder itself.
+    """
+    if story_module is not None:
+        return vfs.VirtualFileSystem(root_package="story")
+    return vfs.VirtualFileSystem(root_path=str(gamepath))
+
+
 class Driver(pubsub.Listener):
     """
     The Mud 'driver'.
@@ -298,7 +310,7 @@ class Driver(pubsub.Listener):
         if self.game_mode != GameMode.IF and self.story.config.server_tick_method == TickMethod.COMMAND:
             raise ValueError("'command' tick method can only be used in 'if' game mode")
         # Register the driver and add some more stuff in the global context.
-        self.resources = vfs.VirtualFileSystem(root_package="story")   # read-only story resources
+        self.resources = _story_resources_vfs(gamepath, story_module)   # read-only story resources
         mud_context.config = self.story.config
         mud_context.resources = self.resources
         # check for existence of cmds package in the story root
@@ -758,6 +770,9 @@ class Driver(pubsub.Listener):
     def _load_zones(self, zone_names: Sequence[str]) -> ModuleType:
         # Pre-load the provided zones (essentially, load the named modules from the zones package)
         if not zone_names and "zones" not in sys.modules:
+            if isinstance(self.story, DynamicStory):
+                # a JSON-only story defines its zones in world.json, not in a zones package
+                return []
             raise errors.StoryConfigError("story config doesn't provide any zones to load and hasn't loaded any zones itself")
         for zone in zone_names or []:
             try:
