@@ -1,5 +1,6 @@
+import datetime
 import random
-from typing import List
+from typing import List, Optional
 from tale import lang
 from tale import wearable
 from tale.base import Living, Location, Exit, Item, Stats, Weapon, _limbo
@@ -175,12 +176,35 @@ def load_npc(npc: dict, name: str = None, npc_type: str = 'Mob', roaming = False
     return new_npc
 
 
+def _parse_epoch(value) -> Optional[datetime.datetime]:
+    """Parse the story config 'epoch' field into a datetime, or None when unset.
+
+    StoryConfig.epoch is an Optional[datetime]; story_config.json stores it as
+    an ISO datetime string (as produced by datetime.isoformat, the same format
+    the savegame serializer uses), with 0/None meaning 'unset'. Legacy or
+    hand-edited files may hold other values (e.g. the int 100 in old fixture
+    files); those used to be passed through raw and crash the game clock at
+    launch, so anything that is not a parseable datetime string is treated as
+    'unset' instead of raising.
+    """
+    if not value:
+        return None
+    if isinstance(value, datetime.datetime):
+        return value
+    if isinstance(value, str):
+        try:
+            return datetime.datetime.fromisoformat(value)
+        except ValueError:
+            return None
+    return None
+
+
 def load_story_config(json_file: dict):
     config = StoryConfig()
     config.name = json_file['name']
     config.author = json_file['author']
     config.author_address = json_file['author_address']
-    config.version = "1.0"
+    config.version = str(json_file.get('version', config.version))
     supported_modes = []
     for mode in json_file['supported_modes']:
         supported_modes.append(GameMode[mode])
@@ -215,7 +239,7 @@ def load_story_config(json_file: dict):
     config.lethal = json_file.get('lethal', parsed_combat_type.lethal_by_default if parsed_combat_type else True)
     config.custom_resources = json_file.get('custom_resources', config.custom_resources)
     config.image_gen = json_file.get('image_gen', config.image_gen)
-    config.epoch = json_file.get('epoch', config.epoch)
+    config.epoch = _parse_epoch(json_file.get('epoch'))
     config.day_night = json_file.get('day_night', config.day_night)
     config.random_events = json_file.get('random_events', config.random_events)
     config.description = json_file.get('description', '')
@@ -259,7 +283,7 @@ def save_story_config(config: StoryConfig) -> dict:
     json_file['beats'] = [beat.to_json() if isinstance(beat, Beat) else beat for beat in config.beats]
     json_file['custom_resources'] = config.custom_resources
     json_file['image_gen'] = config.image_gen
-    json_file['epoch'] = 0 # TODO: fix later
+    json_file['epoch'] = config.epoch.isoformat() if isinstance(config.epoch, datetime.datetime) else 0
     json_file['day_night'] = config.day_night
     json_file['random_events'] = config.random_events
     json_file['description'] = config.description

@@ -209,6 +209,19 @@ def _story_resources_vfs(gamepath: pathlib.Path, story_module) -> vfs.VirtualFil
     return vfs.VirtualFileSystem(root_path=str(gamepath))
 
 
+def _story_start_time(config, fallback: datetime.datetime) -> datetime.datetime:
+    """The datetime the game clock starts from: the story's configured epoch
+    when it is a real datetime, otherwise the fallback (e.g. server start).
+
+    StoryConfig.epoch is an Optional[datetime]. A code story that sets it to
+    something else (author error) would otherwise crash the game clock at
+    launch ('int' object has no attribute 'hour'), so non-datetime values are
+    ignored here as well as being filtered out when loading story_config.json.
+    """
+    epoch = config.epoch
+    return epoch if isinstance(epoch, datetime.datetime) else fallback
+
+
 class Driver(pubsub.Listener):
     """
     The Mud 'driver'.
@@ -329,7 +342,7 @@ class Driver(pubsub.Listener):
                         self.commands.override(verb, func, privilege)
                 cmds.clear_registered_commands()
         self.commands.adjust_available_commands(self.story.config.server_mode)
-        self.game_clock = util.GameDateTime(self.story.config.epoch or self.server_started, self.story.config.gametime_to_realtime)
+        self.game_clock = util.GameDateTime(_story_start_time(self.story.config, self.server_started), self.story.config.gametime_to_realtime)
         self.moneyfmt = None
         if self.story.config.money_type != MoneyType.NOTHING:
             self.moneyfmt = util.MoneyFormatter.create_for(self.story.config.money_type)
@@ -1056,7 +1069,7 @@ class Driver(pubsub.Listener):
         
         # Reset game clock to the story's epoch or current time
         self.game_clock = util.GameDateTime(
-            self.story.config.epoch or datetime.datetime.now().replace(microsecond=0),
+            _story_start_time(self.story.config, datetime.datetime.now().replace(microsecond=0)),
             self.story.config.gametime_to_realtime
         )
         
