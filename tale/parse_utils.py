@@ -180,7 +180,7 @@ def load_story_config(json_file: dict):
     config.name = json_file['name']
     config.author = json_file['author']
     config.author_address = json_file['author_address']
-    config.version = "1.0"
+    config.version = str(json_file.get('version', config.version))
     supported_modes = []
     for mode in json_file['supported_modes']:
         supported_modes.append(GameMode[mode])
