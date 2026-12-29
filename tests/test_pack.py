@@ -19,8 +19,11 @@ class FakeStory:
 
     def __init__(self, config: StoryConfig):
         self.config = config
+        self.save_kwargs = {}
 
-    def save(self, save_name: str = '', allow_absolute: bool = False) -> None:
+    def save(self, save_name: str = '', allow_absolute: bool = False, source_dir: str = None) -> None:
+        self.save_kwargs = {"save_name": save_name, "allow_absolute": allow_absolute,
+                            "source_dir": source_dir}
         os.makedirs(save_name, exist_ok=True)
         with open(os.path.join(save_name, 'world.json'), "w") as fp:
             json.dump({"zones": {}, "world": {"npcs": {
@@ -129,6 +132,35 @@ def test_export_story_with_memories_and_cache(tmp_path):
         assert saved_config["include_memories"] is True
         world = json.loads(zf.read("my_story/world.json"))
         assert world["world"]["npcs"]["kobo"]["memory"]["events"] == ["something happened"]
+
+
+def test_export_sources_save_files_from_story_dir_not_cwd(tmp_path):
+    # regression: the fresh save inside the pack copied story.py/resources from
+    # the process working directory, so files from an unrelated folder could
+    # leak into the pack (and flip the contains_code trust gate)
+    story_dir = make_story_dir(tmp_path)
+    (story_dir / 'story.py').unlink()   # the exported story itself has no code
+    decoy_dir = tmp_path / "decoy"
+    decoy_dir.mkdir()
+    (decoy_dir / 'story.py').write_text("# decoy code\n")
+    (decoy_dir / 'decoy.txt').write_text("decoy\n")
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    old_cwd = os.getcwd()
+    os.chdir(decoy_dir)
+    try:
+        story = FakeStory(make_config())
+        zip_path = pack.export_story(story, out_dir=str(out_dir), story_dir=str(story_dir))
+    finally:
+        os.chdir(old_cwd)
+    # the fresh save was told to source its extra files from the story folder
+    assert story.save_kwargs["source_dir"] == str(story_dir.resolve())
+    with zipfile.ZipFile(zip_path) as zf:
+        names = zf.namelist()
+        assert not any("decoy" in n for n in names)
+        assert "my_story/story.py" not in names
+        saved_config = json.loads(zf.read("my_story/story_config.json"))
+        assert saved_config["contains_code"] is False
 
 
 def test_install_pack_and_list_stories(tmp_path):

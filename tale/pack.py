@@ -89,8 +89,10 @@ def export_story(story, out_dir: Optional[str] = None, description: str = "",
     staging = pathlib.Path(tempfile.mkdtemp(prefix="llamatale-export-")) / slug
     try:
         shutil.copytree(story_dir, staging)
-        # overwrite the saved state files with a fresh save of the live story
-        story.save(str(staging), allow_absolute=True)
+        # overwrite the saved state files with a fresh save of the live story;
+        # extra files (story.py, resources/) are sourced from story_dir as well,
+        # not from the process working directory
+        story.save(str(staging), allow_absolute=True, source_dir=str(story_dir))
         config_path = staging / 'story_config.json'
         saved_config = parse_utils.load_json(str(config_path))
         saved_config['description'] = config.description

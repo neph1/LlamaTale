@@ -2,7 +2,7 @@ import json
 import os
 import random
 import shutil
-from typing import List
+from typing import List, Optional
 from tale import parse_utils
 from tale.base import Item, Living, Location
 from tale.errors import SecurityViolation
@@ -200,13 +200,19 @@ class DynamicStory(StoryBase):
                 neighbors[dir] = neighbor
         return neighbors
     
-    def save(self, save_name: str = '', allow_absolute: bool = False) -> None:
+    def save(self, save_name: str = '', allow_absolute: bool = False, source_dir: Optional[str] = None) -> None:
         """ Save the story to disk.
 
         Relative ``save_name`` values are stored in the parent of the
         current working directory. Absolute paths are only accepted when
         ``allow_absolute`` is True (used by the MCP server) and are
         validated so they cannot target system directories.
+
+        ``source_dir`` is the folder that story.py and resources/ are copied
+        from into the save (default: the current working directory, which is
+        the story folder when the driver launched the story). Story pack
+        export passes the exported story's folder explicitly, so files from
+        an unrelated working directory cannot leak into the save.
         """
         save_path = validate_save_path(save_name, allow_absolute)
         story = self.to_json()
@@ -225,11 +231,12 @@ class DynamicStory(StoryBase):
             resource_path = os.path.join(save_path, 'resources')
             if not os.path.exists(resource_path):
                 os.mkdir(resource_path)
-            story_py = os.path.join(os.getcwd(), 'story.py')
+            source_dir = source_dir or os.getcwd()
+            story_py = os.path.join(source_dir, 'story.py')
             if os.path.exists(story_py):
                 shutil.copy(story_py, os.path.join(save_path, 'story.py'))
-            if os.path.exists(os.path.join(os.getcwd(), 'resources')):
-                shutil.copytree(os.path.join(os.getcwd(), 'resources'), resource_path, dirs_exist_ok=True)
+            if os.path.exists(os.path.join(source_dir, 'resources')):
+                shutil.copytree(os.path.join(source_dir, 'resources'), resource_path, dirs_exist_ok=True)
 
     def to_json(self) -> dict:
         story = dict()

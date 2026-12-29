@@ -132,6 +132,11 @@ class StoryManager:
     def __init__(self, story: DynamicStory, llm_util=None, driver=None) -> None:
         from tale.llm.dynamic_story import WorldInfo, Catalogue
         self._story = story
+        # folder the story was last loaded from via load(); None when the story
+        # came from the driver launch (then the process cwd is the story folder).
+        # Used as the source folder for saves and story pack exports, so files
+        # from an unrelated working directory cannot leak into them.
+        self._story_dir: Optional[str] = None
         self._llm_util = llm_util
         self._driver = driver
         self._lock = threading.RLock()  # reentrant: beat effects run under set_beat's lock and call back into the manager
@@ -998,17 +1003,20 @@ class StoryManager:
         This API is used by the MCP server, so absolute paths are allowed;
         they are still validated by ``DynamicStory.save``.
         """
-        self._story.save(path, allow_absolute=True)
+        self._story.save(path, allow_absolute=True, source_dir=self._story_dir)
 
     def export_story(self, out_dir: Optional[str] = None, description: str = "",
                      tags: Optional[list] = None, include_memories: bool = False,
                      include_llm_cache: bool = False) -> str:
         """Export the current story as a shareable story pack zip and return the
-        zip path (see :func:`tale.pack.export_story`)."""
+        zip path (see :func:`tale.pack.export_story`). The pack is built from the
+        folder the story was loaded from (or the process cwd when the driver
+        launched the story), never from an unrelated working directory."""
         from tale import pack
         with self._lock:
             return pack.export_story(self._story, out_dir=out_dir, description=description, tags=tags,
-                                     include_memories=include_memories, include_llm_cache=include_llm_cache)
+                                     include_memories=include_memories, include_llm_cache=include_llm_cache,
+                                     story_dir=self._story_dir)
 
     def load(self, path: str) -> None:
         """Load a story from a saved directory, replacing the current state.
@@ -1036,6 +1044,7 @@ class StoryManager:
                 self._story._zones, self._story._world, \
                     self._story._catalogue, self._story.config = previous
                 raise ValueError("failed to load story from '%s': %s" % (path, exc)) from exc
+            self._story_dir = os.path.abspath(path)
 
     def _load_world(self, world: dict, config, path: str) -> None:
         """Rebuild the story state in place from parsed world/config dicts.
