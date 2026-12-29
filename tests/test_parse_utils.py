@@ -1,4 +1,5 @@
 import datetime
+import datetime
 import json
 from typing import List
 from tale import load_items, util
@@ -57,6 +58,42 @@ class TestParseUtils():
         # a config file without a version keeps the StoryConfig default
         del stored_config['version']
         assert(parse_utils.load_story_config(stored_config).version == StoryConfig().version)
+
+    def test_story_config_epoch_roundtrip(self):
+        # regression: load_story_config passed the raw 'epoch' value through and
+        # save_story_config always wrote 0, so a truthy non-datetime epoch (the
+        # legacy int 100 in tests/files/world_story) crashed the game clock at
+        # launch ('int' object has no attribute 'hour') and real epochs were
+        # silently discarded on every save
+        config_json = parse_utils.load_json("tests/files/test_story_config.json")
+
+        # unset and legacy values load as None instead of crashing later
+        assert(parse_utils.load_story_config(config_json).epoch is None)   # fixture has epoch 0
+        legacy = dict(config_json, epoch=100)
+        assert(parse_utils.load_story_config(legacy).epoch is None)
+        garbage = dict(config_json, epoch="not-a-date")
+        assert(parse_utils.load_story_config(garbage).epoch is None)
+        # the legacy fixture that used to crash a day/night story at launch
+        world_story = parse_utils.load_json("tests/files/world_story/story_config.json")
+        assert(world_story['epoch'] == 100)
+        assert(parse_utils.load_story_config(world_story).epoch is None)
+
+        # a valid ISO datetime string loads as a datetime
+        iso = dict(config_json, epoch="2026-01-02T03:04:05.000006")
+        assert(parse_utils.load_story_config(iso).epoch == datetime.datetime(2026, 1, 2, 3, 4, 5, 6))
+
+        # saving writes the real epoch as an ISO string and it round-trips
+        config = parse_utils.load_story_config(config_json)
+        config.epoch = datetime.datetime(2026, 1, 2, 3, 4, 5)
+        stored_config = parse_utils.save_story_config(config)
+        assert(stored_config['epoch'] == "2026-01-02T03:04:05")
+        assert(parse_utils.load_story_config(stored_config).epoch == config.epoch)
+
+        # unset (and junk) epochs save as 0, the value existing files use
+        config.epoch = None
+        assert(parse_utils.save_story_config(config)['epoch'] == 0)
+        config.epoch = 100
+        assert(parse_utils.save_story_config(config)['epoch'] == 0)
 
     def test_story_config_combat_type_roundtrip(self):
         config_json = parse_utils.load_json("tests/files/test_story_config.json")
