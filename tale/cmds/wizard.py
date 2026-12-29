@@ -17,7 +17,7 @@ import traceback
 from types import ModuleType
 from typing import Generator, Optional
 
-from tale import load_items, parse_utils
+from tale import load_items, pack, parse_utils
 from tale.llm.LivingNpc import LivingNpc
 from tale.llm.dynamic_story import DynamicStory
 from tale.llm.responses.WorldCreaturesResponse import WorldCreaturesResponse
@@ -1028,6 +1028,29 @@ def do_save(player: Player, parsed: base.ParseResult, ctx: util.Context) -> None
             raise ActionRefused(str(x))
     else:
         raise ActionRefused("Not a dynamic story")
+
+
+@wizcmd("export_story")
+def do_export_story(player: Player, parsed: base.ParseResult, ctx: util.Context) -> Generator:
+    """Export the current story as a shareable story pack.
+    Writes a fresh save and zips the story folder into <name>-v<version>.zip
+    next to the story folder. Prompts for a description and tags if missing.
+    Usage: !export_story"""
+    story = ctx.driver.story
+    if not isinstance(story, DynamicStory):
+        raise ActionRefused("Not a dynamic story")
+    if not story.config.description:
+        story.config.description = yield "input", "Enter a short description of the story (for the story pack):"
+    if not story.config.tags:
+        tags_input = yield "input", "Enter tags for the story, separated by commas (optional):"
+        story.config.tags = [t.strip() for t in tags_input.split(",") if t.strip()]
+    try:
+        zip_path = pack.export_story(story)
+    except SecurityViolation as x:
+        raise ActionRefused(str(x))
+    player.tell("Exported story pack: %s" % zip_path)
+    if pack.story_contains_code(os.getcwd()):
+        player.tell("Note: this pack contains Python code. Receivers need to launch with --allow_python to play it.")
 
 
 @wizcmd("set_beat")

@@ -141,7 +141,7 @@ class TestServerCreation():
         "get_story_state", "get_world_map",
         "poll_events", "reset_events",
         "set_story_context", "set_beat", "set_start_location",
-        "save", "load",
+        "save", "load", "export_story",
         "set_location_description", "add_exit", "remove_exit", "set_exit_state",
         "move_npc", "npc_say", "npc_attack", "npc_do", "set_npc_goal",
         "add_trap", "get_trap", "remove_trap", "arm_trap", "disarm_trap",

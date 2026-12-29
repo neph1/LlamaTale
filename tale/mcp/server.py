@@ -396,6 +396,18 @@ def create_server(manager: StoryManager, port: int = DEFAULT_MCP_PORT) -> FastMC
         state."""
         manager.load(path)
 
+    @mcp.tool()
+    def export_story(path: str = '', description: str = '', tags: Optional[list] = None,
+                     include_memories: bool = False, include_llm_cache: bool = False) -> dict:
+        """Export the current story as a shareable story pack zip
+        (``<name>-v<version>.zip``). Writes a fresh save and zips the story
+        folder. ``path`` optionally sets the output directory (default: next to
+        the story folder). ``include_memories``/``include_llm_cache`` are off
+        by default so receivers get a fresh world. Returns the zip path."""
+        zip_path = manager.export_story(out_dir=path or None, description=description, tags=tags,
+                                        include_memories=include_memories, include_llm_cache=include_llm_cache)
+        return {"path": zip_path}
+
     # -- live mutations (affect the story as it happens) -----------------------
 
     @mcp.tool()

@@ -5,6 +5,7 @@ import os
 import shutil
 import tempfile
 import types
+import zipfile
 
 import pytest
 
@@ -662,6 +663,105 @@ class TestPersistence():
         for path in ('/', '/etc', '/usr/local/saves'):
             with pytest.raises(SecurityViolation):
                 mgr.save(path)
+
+    def _saved_story_dir(self, with_code: bool = False) -> str:
+        """Save a small story into a fresh temp folder and load it back."""
+        mgr = StoryManager(make_story())
+        mgr.add_location({"name": "Cave", "descr": "a cave"}, "TestZone")
+        story_dir = tempfile.mkdtemp(prefix='llamatale_mgr_story_')
+        mgr.save(story_dir)
+        if with_code:
+            with open(os.path.join(story_dir, 'story.py'), "w") as fp:
+                fp.write("# story code\n")
+        mgr.load(story_dir)
+        return story_dir
+
+    def test_export_uses_loaded_story_folder_not_cwd(self):
+        # regression: export_story zipped the process working directory, so when
+        # the driver was started in another folder and the story was swapped in
+        # via load(), files from that unrelated folder (e.g. its story.py) leaked
+        # into the pack and flipped the contains_code trust gate
+        story_dir = self._saved_story_dir(with_code=False)
+        decoy_dir = tempfile.mkdtemp(prefix='llamatale_mgr_decoy_')
+        out_dir = tempfile.mkdtemp(prefix='llamatale_mgr_out_')
+        with open(os.path.join(decoy_dir, 'story.py'), "w") as fp:
+            fp.write("# decoy code\n")
+        with open(os.path.join(decoy_dir, 'decoy.txt'), "w") as fp:
+            fp.write("decoy\n")
+        mgr = StoryManager(make_story())
+        mgr.load(story_dir)
+        old_cwd = os.getcwd()
+        os.chdir(decoy_dir)
+        try:
+            zip_path = mgr.export_story(out_dir=out_dir)
+        finally:
+            os.chdir(old_cwd)
+        with zipfile.ZipFile(zip_path) as zf:
+            names = zf.namelist()
+            assert not any("decoy" in n for n in names), names
+            assert not any(n.endswith("story.py") for n in names), names
+            assert any(n.endswith("world.json") for n in names), names
+            saved_config = json.loads(zf.read([n for n in names if n.endswith("story_config.json")][0]))
+            assert saved_config["contains_code"] is False
+
+    def test_export_includes_code_from_loaded_story_folder(self):
+        # the positive direction of the same fix: a code story loaded via load()
+        # must export its own story.py (from its own folder, not the cwd)
+        story_dir = self._saved_story_dir(with_code=True)
+        decoy_dir = tempfile.mkdtemp(prefix='llamatale_mgr_decoy_')
+        out_dir = tempfile.mkdtemp(prefix='llamatale_mgr_out_')
+        mgr = StoryManager(make_story())
+        mgr.load(story_dir)
+        old_cwd = os.getcwd()
+        os.chdir(decoy_dir)
+        try:
+            zip_path = mgr.export_story(out_dir=out_dir)
+        finally:
+            os.chdir(old_cwd)
+        with zipfile.ZipFile(zip_path) as zf:
+            names = zf.namelist()
+            story_py = [n for n in names if n.endswith("story.py")]
+            assert len(story_py) == 1, names
+            assert zf.read(story_py[0]).decode() == "# story code\n"
+            saved_config = json.loads(zf.read([n for n in names if n.endswith("story_config.json")][0]))
+            assert saved_config["contains_code"] is True
+
+    def test_save_sources_story_py_from_loaded_folder(self):
+        # the MCP save tool had the same leak: story.py was copied from the
+        # process cwd instead of the folder the story was loaded from
+        story_dir = self._saved_story_dir(with_code=True)
+        decoy_dir = tempfile.mkdtemp(prefix='llamatale_mgr_decoy_')
+        with open(os.path.join(decoy_dir, 'story.py'), "w") as fp:
+            fp.write("# decoy code\n")
+        mgr = StoryManager(make_story())
+        mgr.load(story_dir)
+        target = os.path.join(tempfile.mkdtemp(prefix='llamatale_mgr_save_'), 'saved')
+        old_cwd = os.getcwd()
+        os.chdir(decoy_dir)
+        try:
+            mgr.save(target)
+        finally:
+            os.chdir(old_cwd)
+        with open(os.path.join(target, 'story.py')) as fp:
+            assert fp.read() == "# story code\n"
+
+    def test_export_without_load_uses_cwd(self):
+        # backward compatibility: a story that came from the driver launch (no
+        # load() call) still exports from the process working directory, which
+        # is the story folder in that case
+        mgr = StoryManager(make_story())
+        story_dir = tempfile.mkdtemp(prefix='llamatale_mgr_cwd_')
+        out_dir = tempfile.mkdtemp(prefix='llamatale_mgr_out_')
+        with open(os.path.join(story_dir, 'marker.txt'), "w") as fp:
+            fp.write("marker\n")
+        old_cwd = os.getcwd()
+        os.chdir(story_dir)
+        try:
+            zip_path = mgr.export_story(out_dir=out_dir)
+        finally:
+            os.chdir(old_cwd)
+        with zipfile.ZipFile(zip_path) as zf:
+            assert any(n.endswith("/marker.txt") for n in zf.namelist())
 
     def test_save_load_roundtrip_keeps_npc_in_location(self):
         # regression: the npc's saved 'location' keeps its original case while

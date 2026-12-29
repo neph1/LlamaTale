@@ -31,7 +31,7 @@ from tale.npc_defs import StationaryNpc
 from tale.zone import Zone
 
 from . import __version__ as tale_version_str, _check_required_libraries
-from . import mud_context, errors, util, cmds, player, pubsub, charbuilder, lang, verbdefs, vfs, base, combat, stealth
+from . import mud_context, errors, util, cmds, player, pubsub, charbuilder, lang, verbdefs, vfs, base, combat, stealth, pack, parse_utils
 from .story import TickMethod, GameMode, MoneyType, CombatType, StoryBase
 from .tio import DEFAULT_SCREEN_WIDTH
 from .races import playable_races
@@ -197,6 +197,18 @@ class Deferred:
             del self.vargs
 
 
+def _story_resources_vfs(gamepath: pathlib.Path, story_module) -> vfs.VirtualFileSystem:
+    """Create the read-only resources VFS for the launched story.
+
+    Code stories (including zip-launched ones) serve resources from the
+    'story' package. A JSON-only story has no 'story' package, so its
+    resources are served from the story folder itself.
+    """
+    if story_module is not None:
+        return vfs.VirtualFileSystem(root_package="story")
+    return vfs.VirtualFileSystem(root_path=str(gamepath))
+
+
 def _story_start_time(config, fallback: datetime.datetime) -> datetime.datetime:
     """The datetime the game clock starts from: the story's configured epoch
     when it is a real datetime, otherwise the fallback (e.g. server start).
@@ -232,6 +244,7 @@ class Driver(pubsub.Listener):
         self.story_manager = None  # type: StoryManager
         self.mcp_enabled = False   # start the in-process MCP server (set via --mcp)
         self.mcp_port = 8765       # port for the MCP server (set via --mcp-port)
+        self.allow_python = False  # allow running stories that contain Python code (set via --allow_python)
         self.game_clock = None    # type: util.GameDateTime
         self.game_mode = None     # type: GameMode
         self._stop_mainloop = True
@@ -248,6 +261,22 @@ class Driver(pubsub.Listener):
     def is_running(self):
         return not self._stop_mainloop
 
+    def _check_python_gate(self, gamepath: pathlib.Path) -> None:
+        """Refuse to launch a story folder that contains Python code, unless the
+        user explicitly allowed it with --allow_python (or LLAMATALE_ALLOW_PYTHON=1).
+        Bundled stories are exempt: they are part of the application itself.
+        The gate trusts the file scan, never the contains_code manifest flag."""
+        if not gamepath.is_dir() or pack.is_bundled_story(gamepath):
+            return
+        if not pack.story_contains_code(gamepath):
+            return
+        if self.allow_python or os.environ.get("LLAMATALE_ALLOW_PYTHON") == "1":
+            return
+        config_json = parse_utils.load_json(str(gamepath / "story_config.json"))
+        author = config_json.get("author", "unknown")
+        raise errors.StoryConfigError(
+            "This story contains Python code. Relaunch with --allow_python only if you trust %s." % author)
+
     def start(self, game_file_or_path: str) -> None:
         """Start the driver from a parsed set of arguments"""
         _check_required_libraries()
@@ -261,12 +290,23 @@ class Driver(pubsub.Listener):
             sys.path.insert(0, str(gamepath))
         else:
             raise FileNotFoundError("Cannot find specified game")
+        self._check_python_gate(gamepath)
         assert "story" not in sys.modules, "cannot start new story if it was already loaded before"
         cmds.clear_registered_commands()    # needed to allow stories to define their own custom commands after this
-        import story
-        if not hasattr(story, "Story"):
-            raise AttributeError("Story class not found in the story file. It should be called 'Story'.")
-        self.story = story.Story()
+        story_module = None
+        if gamepath.is_dir() and not (gamepath / "story.py").exists() \
+                and (gamepath / "world.json").is_file() and (gamepath / "story_config.json").is_file():
+            # a story folder with world.json + story_config.json but no story.py is a valid
+            # (JSON-only) story: wrap it in a JsonStory automatically
+            from . import parse_utils
+            from .json_story import JsonStory
+            config = parse_utils.load_story_config(parse_utils.load_json(str(gamepath / "story_config.json")))
+            self.story = JsonStory(str(gamepath) + os.sep, config)
+        else:
+            import story as story_module
+            if not hasattr(story_module, "Story"):
+                raise AttributeError("Story class not found in the story file. It should be called 'Story'.")
+            self.story = story_module.Story()
         self.story._verify(self)
             
             
@@ -283,14 +323,14 @@ class Driver(pubsub.Listener):
         if self.game_mode != GameMode.IF and self.story.config.server_tick_method == TickMethod.COMMAND:
             raise ValueError("'command' tick method can only be used in 'if' game mode")
         # Register the driver and add some more stuff in the global context.
-        self.resources = vfs.VirtualFileSystem(root_package="story")   # read-only story resources
+        self.resources = _story_resources_vfs(gamepath, story_module)   # read-only story resources
         mud_context.config = self.story.config
         mud_context.resources = self.resources
         # check for existence of cmds package in the story root
         loader = pkgutil.get_loader("cmds")
-        if loader:
+        if loader and story_module is not None:
             ld = pathlib.Path(loader.get_filename("cmds")).parent.parent.resolve()      # type: ignore
-            sd = pathlib.Path(inspect.getabsfile(story)).parent
+            sd = pathlib.Path(inspect.getabsfile(story_module)).parent
             if ld == sd:   # only load them if the directory is the same as where the story was loaded from
                 cmds.clear_registered_commands()   # making room for the story's commands
                 # noinspection PyUnresolvedReferences
@@ -743,6 +783,9 @@ class Driver(pubsub.Listener):
     def _load_zones(self, zone_names: Sequence[str]) -> ModuleType:
         # Pre-load the provided zones (essentially, load the named modules from the zones package)
         if not zone_names and "zones" not in sys.modules:
+            if isinstance(self.story, DynamicStory):
+                # a JSON-only story defines its zones in world.json, not in a zones package
+                return []
             raise errors.StoryConfigError("story config doesn't provide any zones to load and hasn't loaded any zones itself")
         for zone in zone_names or []:
             try:
@@ -995,11 +1038,18 @@ class Driver(pubsub.Listener):
         # Clear unbound exits
         self.unbound_exits.clear()
         
-        # Reload the story module using importlib
+        # Reload the story module using importlib (JSON-only stories have no
+        # story.py; they are re-wrapped in a JsonStory from their folder)
         try:
-            import story as story_module
-            importlib.reload(story_module)
-            self.story = story_module.Story()
+            from .json_story import JsonStory
+            if isinstance(self.story, JsonStory):
+                config = parse_utils.load_story_config(
+                    parse_utils.load_json(os.path.join(str(self.story.path), "story_config.json")))
+                self.story = JsonStory(self.story.path, config)
+            else:
+                import story as story_module
+                importlib.reload(story_module)
+                self.story = story_module.Story()
             self.story._verify(self)
         except (ImportError, AttributeError) as e:
             raise errors.TaleError("Failed to reload story module: %s" % str(e))

@@ -8,7 +8,11 @@ Copyright by Irmen de Jong (irmen@razorvine.net)
 import datetime
 import heapq
 import os
+import pathlib
+import sys
+import tempfile
 import unittest
+from unittest import mock
 from tale import story
 
 import tale.base
@@ -16,6 +20,7 @@ import tale.demo
 import tale.driver
 import tale.driver_if
 import tale.driver_mud
+from tale.llm.dynamic_story import DynamicStory
 from tale.player import Player, PlayerConnection
 import tale.util
 from tale.cmds import cmd, wizcmd, disabled_in_gamemode
@@ -243,6 +248,40 @@ class TestCommands(unittest.TestCase):
         self.assertEqual({"verb2", "verb3"}, set(wiz.keys()))
         wiz = self.cmds.get([None])
         self.assertEqual({"verb2"}, set(wiz.keys()))
+
+
+class TestJsonOnlyStoryLaunch(unittest.TestCase):
+    """Regression tests for launching a JSON-only story folder (world.json +
+    story_config.json, no story.py): the resources VFS and the zones loading
+    used to assume a 'story'/'zones' package exists, which made such stories
+    (e.g. installed story packs) fail at launch."""
+
+    def test_resources_vfs_code_story_uses_story_package(self):
+        with mock.patch.object(tale.driver.vfs, "VirtualFileSystem") as vfs_cls:
+            tale.driver._story_resources_vfs(pathlib.Path("/some/game"), object())
+            vfs_cls.assert_called_once_with(root_package="story")
+
+    def test_resources_vfs_json_story_uses_story_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            gamepath = pathlib.Path(tmp)
+            (gamepath / "resources").mkdir()
+            (gamepath / "resources" / "intro.txt").write_text("hello")
+            resources = tale.driver._story_resources_vfs(gamepath, None)
+            self.assertFalse(resources.use_pkgutil)
+            self.assertEqual("hello", resources["resources/intro.txt"].text)
+
+    def test_load_zones_json_story_without_zones_package(self):
+        driver = FakeDriver()
+        driver.story = DynamicStory()
+        self.assertEqual([], driver._load_zones([]))
+
+    def test_load_zones_code_story_without_zones_still_raises(self):
+        if "zones" in sys.modules:
+            self.skipTest("a zones package is already imported")
+        driver = FakeDriver()
+        driver.story = StoryBase()
+        with self.assertRaises(tale.driver.errors.StoryConfigError):
+            driver._load_zones([])
 
 
 class TestStoryStartTime(unittest.TestCase):
