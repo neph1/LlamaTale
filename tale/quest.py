@@ -65,4 +65,53 @@ class Quest():
 
     def __str__(self):
         return "Quest: %s, type:%s, %s, reason:%s, %s, %s" % (self.name, self.type, self.target, self.reason, self.giver, self.reward)
+
+
+def quest_to_dict(quest: Quest) -> dict:
+    """Serialize a Quest to a plain dict for world/savegame storage."""
+    return {
+        'name': quest.name,
+        'type': str(quest.type),
+        'target': quest.target,
+        'reason': quest.reason,
+        'giver': getattr(quest.giver, 'name', quest.giver),
+        'reward': quest.reward,
+        'status': int(quest.status),
+    }
+
+
+def quest_from_dict(data: dict, default_giver: str = '') -> Quest:
+    """Build a Quest from a serialized dict.
+
+    ``data`` needs a 'type' ('give', 'talk' or 'kill', as string or
+    QuestType int) and a non-empty 'target'; 'name', 'reason', 'giver',
+    'reward' and 'status' are optional. ``default_giver`` is used when the
+    dict has no 'giver'. Raises ValueError on malformed input.
+    """
+    if not isinstance(data, dict):
+        raise ValueError('quest must be a dict')
+    qtype = data.get('type', 'give')
+    if isinstance(qtype, str):
+        try:
+            qtype = QuestType[qtype.strip().upper()]
+        except KeyError:
+            raise ValueError("unknown quest type '%s' (expected give, talk or kill)" % data.get('type'))
+    else:
+        try:
+            qtype = QuestType(qtype)
+        except ValueError:
+            raise ValueError("unknown quest type '%s' (expected give, talk or kill)" % data.get('type'))
+    target = data.get('target') or ''
+    if not target:
+        raise ValueError("quest needs a non-empty 'target'")
+    quest = Quest(name=data.get('name') or 'quest',
+                  type=qtype,
+                  target=target,
+                  reason=data.get('reason', ''),
+                  giver=data.get('giver') or default_giver,
+                  reward=data.get('reward') or {})
+    status = data.get('status')
+    if status is not None:
+        quest.set_status(QuestStatus(int(status)))
+    return quest
     

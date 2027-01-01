@@ -14,6 +14,7 @@ from tale.skills.magic import MagicType
 from tale.npc_defs import StationaryMob, StationaryNpc, Trader
 from tale.races import BodyType, UnarmedAttack
 from tale.mob_spawner import MobSpawner
+from tale.quest import quest_from_dict, quest_to_dict
 from tale.scenario import Beat, load_beats
 from tale.story import GameMode, MoneyType, TickMethod, StoryConfig
 from tale.combat import parse_combat_type
@@ -173,6 +174,12 @@ def load_npc(npc: dict, name: str = None, npc_type: str = 'Mob', roaming = False
 
     if parse_occupation and new_npc.stats.bodytype in wearable.dressable_body_types:
         equip_npc(new_npc, world_items)
+
+    if npc.get('quest', None) and isinstance(new_npc, LivingNpc):
+        try:
+            new_npc.quest = quest_from_dict(npc['quest'], default_giver=new_npc.name)
+        except ValueError as exc:
+            print(f"Error loading quest for npc {name}: {exc}")
     return new_npc
 
 
@@ -586,6 +593,8 @@ def save_npcs(creatures: list) -> dict:
             stored_npc['goal'] = npc.goal
             stored_npc['autonomous'] = npc.autonomous
             stored_npc['aggressive'] = npc.aggressive
+            if npc.quest:
+                stored_npc['quest'] = quest_to_dict(npc.quest)
 
         
         npcs[npc.name.lower()] = stored_npc
