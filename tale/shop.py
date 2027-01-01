@@ -33,9 +33,17 @@ from . import mud_context
 from .base import Item, Living, ParseResult
 from .errors import ActionRefused, ParseError, RetrySoulVerb
 from .items.basic import Trash
-from .util import sorted_by_title
+from .util import sorted_by_title, MoneyFormatterGeneric
 
 banking_money_limit = 15000.0
+
+
+def _moneyfmt():
+    """The money formatter for price displays: the driver's formatter, or a
+    generic fallback in worlds without a money system (money_type NOTHING
+    leaves driver.moneyfmt None) so the shop verbs never crash on prices."""
+    mft = mud_context.driver.moneyfmt if mud_context.driver is not None else None
+    return mft if mft is not None else MoneyFormatterGeneric()
 
 
 class ShopBehavior:
@@ -184,7 +192,7 @@ class Shopkeeper(LivingNpc):
             txt = ["<ul>  # <dim>|</><ul>  item                        <dim>|</><ul> price     </>"]
             for i, item in enumerate(sorted_by_title([item for item in self.inventory if item not in self.get_worn_items()]), start=1):
                 price = item.value * self.shop.sellprofit
-                txt.append("%3d. %-30s  %s" % (i, item.title, mud_context.driver.moneyfmt.display(price)))
+                txt.append("%3d. %-30s  %s" % (i, item.title, _moneyfmt().display(price)))
             actor.tell( "\n".join(txt), format=False)
         return True
 
@@ -255,7 +263,7 @@ class Shopkeeper(LivingNpc):
             return True
         # @todo charisma bonus/penalty
         price = item.value * self.shop.buyprofit
-        value_str = mud_context.driver.moneyfmt.display(price)
+        value_str = _moneyfmt().display(price)
         appraise_tell = "%s appraises the %s." % (lang.capital(self.title), item.name)
         appraise_tell += " \"I'll give you %s for it.\"" % value_str
         actor.tell(appraise_tell, evoke=True, short_len=True)
@@ -307,10 +315,10 @@ class Shopkeeper(LivingNpc):
                 sold_msg = self.shop.msg_shopsolditem % price
             else:
                 # new-style (tale) message with a %s placeholder for the money text
-                sold_msg = self.shop.msg_shopsolditem % mud_context.driver.moneyfmt.display(price)
+                sold_msg = self.shop.msg_shopsolditem % _moneyfmt().display(price)
             actor.tell("%s says: \"%s\"" % (lang.capital(self.title), sold_msg), evoke=True, short_len=True)
         else:
-            actor.tell("You paid %s for it." % mud_context.driver.moneyfmt.display(price), evoke=True, short_len=True)
+            actor.tell("You paid %s for it." % _moneyfmt().display(price), evoke=True, short_len=True)
         actor.tell("You've bought the %s!" % item.name)
         if self.shop.banks_money:
             # shopkeeper puts money over a limit in the bank
@@ -341,7 +349,12 @@ class Shopkeeper(LivingNpc):
         if price >= limit:
             actor.tell("%s says: \"%s\"" % (lang.capital(self.title), self.shop.msg_shopcantafford))
             return True
-        item.move(self, actor)
+        # Two-step transfer: a single item.move cannot satisfy both ends -
+        # removing from the player requires the player as actor, while
+        # inserting into the shopkeeper requires shopkeeper privileges
+        # (Shopkeeper.allow_give_item refuses player-initiated gives).
+        actor.remove(item, actor)
+        self.insert(item, self)
         actor.money += price
         self.money -= price
         assert self.money >= 0.0
@@ -352,9 +365,9 @@ class Shopkeeper(LivingNpc):
                 bought_msg = self.shop.msg_shopboughtitem % price
             else:
                 # new-style (tale) message with a %s placeholder for the money text
-                bought_msg = self.shop.msg_shopboughtitem % mud_context.driver.moneyfmt.display(price)
+                bought_msg = self.shop.msg_shopboughtitem % _moneyfmt().display(price)
             actor.tell("%s says: \"%s\"" % (lang.capital(self.title), bought_msg), evoke=True, short_len=True)
         else:
-            actor.tell("%s gave you %s for it." % (lang.capital(self.title), mud_context.driver.moneyfmt.display(price)))
+            actor.tell("%s gave you %s for it." % (lang.capital(self.title), _moneyfmt().display(price)))
         self.do_socialize("thank " + actor.name)
         return True

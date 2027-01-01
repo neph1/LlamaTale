@@ -66,6 +66,11 @@ class Trader(Shopkeeper):
         shopinfo = ShopBehavior()
         for item in always_for_sale:
             shopinfo.forsale.add(item)
+        for entry in will_buy:
+            # entries may be item dicts (from the catalogue) or plain names
+            name = entry.get('name') if isinstance(entry, dict) else str(entry)
+            if name:
+                shopinfo.willbuy.add(name.lower())
         shopinfo.banks_money = True
         self.init_inventory([item for item in items])
         self.set_shop(shopinfo)
