@@ -160,7 +160,9 @@ def do_drop(player: Player, parsed: base.ParseResult, ctx: util.Context) -> Gene
                     player.tell_object_location(item, container)
                 drop_stuff([item], container)
             else:
-                # perhaps it's some money then?
+                # perhaps it's some money then? (only in worlds with a money system)
+                if ctx.driver.moneyfmt is None:
+                    raise ActionRefused("You don't have %s." % lang.a(arg))
                 try:
                     amount = ctx.driver.moneyfmt.parse(parsed.args)
                 except ParseError:
@@ -606,16 +608,37 @@ def do_give(player: Player, parsed: base.ParseResult, ctx: util.Context) -> Gene
         raise ActionRefused("It's not clear who you want to give things to.")
     if isinstance(parsed.who_1, base.Living):
         # if the first is a living, assume "give living [the] thing(s)"
+        if _llm_npc_handles_give(parsed.who_1):
+            return
         things = list(parsed.who_info)[1:]
         give_stuff(player, things, "", target=parsed.who_1)
         return
     elif isinstance(parsed.who_last, base.Living):
         # if the last is a living, assume "give thing(s) [to] living"
+        if _llm_npc_handles_give(parsed.who_last):
+            return
         things = list(parsed.who_info)[:-1]
         give_stuff(player, things, "", target=parsed.who_last)
         return
     else:
         raise ActionRefused("It's not clear who you want to give things to.")
+
+
+def _llm_npc_handles_give(target: base.Living) -> bool:
+    """Whether the give target is an LLM NPC that handles the give itself.
+
+    The driver broadcasts the parsed action to the location's livings after
+    the command runs (enable_notify_action), and a targeted LivingNpc then
+    performs the give in its notify_action: it moves the item, runs the quest
+    completion check and produces the dialogue. Moving the item here as well
+    would double-process the give (the second mover fails noisily because the
+    item is already gone), and quest completion would depend on which of the
+    two runs first. So for LLM NPC targets this command delegates and lets the
+    NPC handler own the give. The target comes from parsed.who_info, which is
+    exactly what makes the NPC consider itself targeted in notify_action.
+    """
+    from tale.llm.LivingNpc import LivingNpc   # lazy import: avoid import cycles
+    return isinstance(target, LivingNpc)
 
 
 def give_stuff(player: Player, items: Iterable[base.Item], target_name: str, target: Union[base.Living, base.Item, base.Exit]=None) -> None:

@@ -120,6 +120,30 @@ class TestBasicItems(unittest.TestCase):
         # test cast to float
         self.assertEqual(1123.44, float(m2))
 
+    def test_money_without_moneyfmt(self):
+        # regression: worlds with MoneyType.NOTHING leave driver.moneyfmt unset,
+        # but Money items can still appear in world data (e.g. LLM-generated NPC
+        # inventories); creating one must not crash on the None moneyfmt but
+        # fall back to generic coin wording
+        driver = mud_context.driver
+        driver.moneyfmt = None
+        try:
+            m = basic.Money("moneyz", 123.45)
+            self.assertEqual("small pile of coins", m.title)
+            self.assertEqual(123.45, m.value)
+            self.assertIn("coins", m.description)
+            m = basic.Money("moneyz", 5)
+            self.assertEqual("tiny pile of coins", m.title)
+            self.assertIn("coins", m.description)
+            # the generic formatter itself
+            fmt = util.MoneyFormatterGeneric()
+            self.assertEqual("nothing", fmt.display(0))
+            self.assertEqual("1 coin", fmt.display(1))
+            self.assertEqual("5 coins", fmt.display(5))
+            self.assertEqual(5.0, fmt.to_float("5"))
+        finally:
+            driver.moneyfmt = util.MoneyFormatterModern()
+
     def test_takability(self):
         p = base.Living("living", "m")
         item = base.Item("item")
