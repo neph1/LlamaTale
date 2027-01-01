@@ -14,6 +14,7 @@ from tale.llm.llm_utils import LlmUtil
 from tale.player import Player
 from tale.quest import Quest, QuestType
 from tale.scenario import QuestCompleted, story_events_topic
+from tale.shop import Shopkeeper
 from tale.skills.magic import MagicType
 from tale.skills.skills import SkillType
 from tale.skills.weapon_type import WeaponType
@@ -311,6 +312,27 @@ class TestLivingNpcActions():
         assert any(isinstance(e, QuestCompleted) and e.quest == 'ale run' and e.target == 'ale'
                    for e in events), events
         assert said  # the npc still reacts with dialogue
+
+    def test_give_quest_item_to_shopkeeper(self):
+        # quests transfer goods to shopkeeper NPCs through the give handler;
+        # Shopkeeper.allow_give_item refuses player-initiated gives, but the
+        # handler moves the item with the shopkeeper as actor, which the
+        # insert privilege escape permits - this must keep working
+        shopkeeper = Shopkeeper(name='rosa', gender='f', age=45, personality='warm', occupation='bartender')
+        self.location.insert(shopkeeper, actor=None)
+        item = Item(name="forest mushroom", short_descr="A mushroom.", descr="A mushroom.")
+        player = Player(name='player', gender='m')
+        self.location.insert(player, actor=None)
+        player.insert(item, actor=None)
+        shopkeeper.quest = Quest(name='stew', type=QuestType.GIVE, target='forest mushroom', giver='rosa')
+        shopkeeper.do_say = lambda what_happened, actor: None
+
+        parsed = ParseResult(verb='give', unparsed='forest mushroom to rosa', who_list=[item, shopkeeper])
+        shopkeeper.notify_action(parsed, player)
+
+        assert shopkeeper.search_item('forest mushroom', include_location=False) == item
+        assert player.search_item('forest mushroom', include_location=False) is None
+        assert shopkeeper.quest is None  # completed and cleared
 
     @responses.activate
     def test_do_react(self):
