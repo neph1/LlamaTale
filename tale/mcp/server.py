@@ -468,6 +468,15 @@ def create_server(manager: StoryManager, port: int = DEFAULT_MCP_PORT) -> FastMC
         Returns {"success": bool, "error": str}."""
         return _result(*manager.set_npc_goal(name, goal))
 
+    @mcp.tool()
+    def set_npc_quest(name: str, quest: dict) -> dict:
+        """Attach a quest to a live NPC (by name). The quest dict needs 'type'
+        ('give', 'talk' or 'kill') and 'target'; 'name', 'reason', 'giver',
+        'reward' and 'status' are optional. A 'give' quest completes when the
+        player gives the target item to that NPC. The quest persists in
+        world.json on save. Returns {"success": bool, "error": str}."""
+        return _result(*manager.set_npc_quest(name, quest))
+
     # -- traps -------------------------------------------------------------------
 
     @mcp.tool()

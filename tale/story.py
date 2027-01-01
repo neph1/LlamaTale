@@ -35,6 +35,25 @@ class MoneyType(enum.Enum):
         return bool(self.value)
 
 
+DEFAULT_RANDOM_EVENT_CHANCE = 0.05  # low default spawn chance, used for legacy "random_events: true" configs
+
+
+def coerce_random_event_chance(value) -> float:
+    """Coerce a random_events config value to a probability in [0.0, 1.0].
+
+    The field is a float: the chance that entering a built location triggers
+    a random LLM spawn. Legacy boolean configs are mapped onto it: true becomes
+    the default low chance, false becomes 0.0 (disabled). Anything unparseable
+    or out of range is clamped/disabled.
+    """
+    if isinstance(value, bool):
+        return DEFAULT_RANDOM_EVENT_CHANCE if value else 0.0
+    try:
+        return min(1.0, max(0.0, float(value)))
+    except (TypeError, ValueError):
+        return 0.0
+
+
 class CombatType(enum.Enum):
     """Named narrative flavors of combat. The value is used verbatim in LLM prompts;
     any other string is treated as free-text tone by the prompt layer."""
@@ -98,7 +117,7 @@ class StoryConfig:
         self.custom_resources = False        # type: bool # does this story use custom resources?
         self.image_gen = None                # image generator to use for the story, or None
         self.day_night = False               # does this story have a day/night cycle?
-        self.random_events = False           # does this story have random events?
+        self.random_events = 0.0      # type: float # chance (0..1) of a random LLM spawn when entering a built location; 0 disables random events. Note: any non-zero value also enables the timer-based RandomEvent narrative system.
         self.description = ""                # short description of the story, used when sharing the story as a pack
         self.tags = []                       # type: List[str]  # tags describing the story, used when sharing the story as a pack
         self.llamatale_min_version = ""      # minimum LlamaTale version required to play this story (advisory, for shared packs)

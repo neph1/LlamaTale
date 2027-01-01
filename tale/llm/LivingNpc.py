@@ -270,7 +270,10 @@ class LivingNpc(Living):
                 return False # fail silently
             actor.remove(item, actor=actor)
             item.move(target=self, actor=self)
-            self._defer_result("%s gives %s to {Actor}" % (self.title, item.title), verb='give')
+            # narrate the give with the actual giver and receiver; the {Actor}
+            # placeholder can't be used here because tell_others substitutes it
+            # with the speaking living (this npc), not with the actor
+            self._defer_result("%s gives %s to %s" % (lang.capital(actor.title), item.title, self.title), verb='give')
             return True
 
         if result.from_  == self.title:
@@ -288,8 +291,8 @@ class LivingNpc(Living):
                 if not target:
                     return False
                 item.move(target=target, actor=target)
-                self._defer_result("{Actor} gives %s to %s" % (item.title, actor.title), verb='give')
-                actor.tell("%s gives you %s." % (self.subjective, item.title), evoke=False)
+                self._defer_result("{Actor} gives %s to %s" % (item.title, target.title), verb='give')
+                target.tell("%s gives you %s." % (self.subjective, item.title), evoke=False)
                 return True
             else:
                 item.move(self.location, self)

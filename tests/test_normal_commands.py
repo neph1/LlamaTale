@@ -3,6 +3,7 @@ import cmd
 import pytest
 import tale
 from tale import wearable
+from tale import util
 from tale.base import Door, Item, Location, ParseResult, Weapon, Wearable
 from tale.cmds import normal
 from tale.errors import ActionRefused, ParseError
@@ -262,3 +263,114 @@ class TestSayCommand():
     def test_say_without_target(self):
         normal.do_say(self.test_player, ParseResult(verb='say', unparsed='hello'), self.context)
         assert self.listener.messages == ['Player says: hello.']
+
+
+class TestGiveCommand():
+    """regression: giving an item to an LLM NPC must be processed exactly once.
+
+    The driver broadcasts the parsed action to the location's livings after the
+    command runs (enable_notify_action), and a targeted LivingNpc then performs
+    the give itself in notify_action: item move, quest completion check and
+    dialogue. do_give must delegate to that handler instead of also moving the
+    item; previously both processed the give and the second mover failed
+    noisily ("You're not carrying anything." / "You can't take X from Y."), and
+    quest completion depended on which of the two ran first.
+    """
+
+    context = tale.mud_context
+    context.config = StoryConfig()
+
+    io_util = FakeIoUtil(response=[])
+    io_util.stream = False
+    llm_util = LlmUtil(io_util)
+    story = DynamicStory()
+    llm_util.set_story(story)
+
+    def setup_method(self):
+        tale.mud_context.driver = FakeDriver()
+        tale.mud_context.driver.story = DynamicStory()
+        tale.mud_context.driver.llm_util = self.llm_util
+        self.player = Player('player', 'm')
+        self.location = Location('test_location')
+        self.location.insert(self.player, actor=None)
+        self.ale = Item('ale', 'jug of ale', descr='Ale.')
+        self.player.insert(self.ale, actor=None)
+
+    def _give_parse(self, *who):
+        return ParseResult(verb='give', unparsed='ale to test', args=['ale', 'test'],
+                           who_list=list(who))
+
+    def test_give_to_llm_npc_delegates(self):
+        npc = LivingNpc('test', 'f', age=30)
+        self.location.insert(npc, actor=None)
+        # "give ale to test": item first, living last
+        list(normal.do_give(self.player, self._give_parse(self.ale, npc), self.context))
+        # delegated: the command itself must not move the item; the npc's
+        # notify_action handler owns the give
+        assert self.player.search_item('ale', include_location=False) == self.ale
+        assert npc.search_item('ale', include_location=False) is None
+
+    def test_give_to_llm_npc_delegates_living_first(self):
+        npc = LivingNpc('test', 'f', age=30)
+        self.location.insert(npc, actor=None)
+        # "give test ale": living first
+        list(normal.do_give(self.player, self._give_parse(npc, self.ale), self.context))
+        assert self.player.search_item('ale', include_location=False) == self.ale
+        assert npc.search_item('ale', include_location=False) is None
+
+    def test_give_to_llm_npc_already_moved_no_spurious_error(self):
+        # regression: in the real driver the npc's broadcast handler can move
+        # the item before this async dialog runs, leaving the inventory empty;
+        # do_give must delegate silently instead of raising
+        # "You're not carrying anything."
+        npc = LivingNpc('test', 'f', age=30)
+        self.location.insert(npc, actor=None)
+        # simulate the broadcast handler having moved the item already
+        self.player.remove(self.ale, actor=self.player)
+        npc.insert(self.ale, actor=npc)
+        list(normal.do_give(self.player, self._give_parse(self.ale, npc), self.context))
+        assert npc.search_item('ale', include_location=False) == self.ale
+        assert self.player.search_item('ale', include_location=False) is None
+
+    def test_give_floor_item_to_llm_npc_still_errors(self):
+        # an item that is neither held by the player nor already with the
+        # target must not be delegated away silently: the normal error paths
+        # still apply
+        npc = LivingNpc('test', 'f', age=30)
+        self.location.insert(npc, actor=None)
+        self.player.remove(self.ale, actor=self.player)
+        self.location.insert(self.ale)   # the ale lies on the floor
+        with pytest.raises(ActionRefused, match="not carrying anything"):
+            list(normal.do_give(self.player, self._give_parse(self.ale, npc), self.context))
+
+    def test_give_to_player_still_moves_item(self):
+        # control: non-LLM livings are still handled by the command itself
+        # (a Player accepts given items; a plain Living refuses them by default)
+        friend = Player('friend', 'f')
+        self.location.insert(friend, actor=None)
+        list(normal.do_give(self.player, self._give_parse(self.ale, friend), self.context))
+        assert self.player.search_item('ale', include_location=False) is None
+        assert friend.search_item('ale', include_location=False) == self.ale
+
+
+class TestDropCommand():
+    context = tale.mud_context
+    context.config = StoryConfig()
+
+    def setup_method(self):
+        tale.mud_context.driver = FakeDriver()
+        self.player = Player('player', 'm')
+        self.location = Location('test_location')
+        self.location.insert(self.player, actor=None)
+
+    def test_drop_unknown_thing_without_money_system(self):
+        # regression: in worlds without a money system (driver.moneyfmt None),
+        # dropping something that isn't an item must refuse cleanly instead of
+        # crashing with AttributeError on the None moneyfmt
+        tale.mud_context.driver.moneyfmt = None
+        try:
+            parse_result = ParseResult(verb='drop', args=['nonexistent'], unparsed='nonexistent')
+            with pytest.raises(ActionRefused, match="You don't have"):
+                list(normal.do_drop(self.player, parse_result, self.context))
+        finally:
+            tale.mud_context.driver.moneyfmt = util.MoneyFormatterModern()

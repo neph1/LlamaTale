@@ -177,6 +177,32 @@ class MoneyFormatterFantasy(MoneyFormatter):
         return self.roundoff(result)
 
 
+class MoneyFormatterGeneric(MoneyFormatter):
+    """Fallback formatter for worlds without a money system (MoneyType.NOTHING).
+
+    The driver leaves moneyfmt unset in such worlds, but Money items can still
+    appear in world data (e.g. LLM-generated NPC inventories); this formatter
+    gives them generic coin wording instead of crashing on a None moneyfmt.
+    """
+    money_words = {"coin", "coins"}
+    money_name = "coins"
+    smallest_amount = Decimal("1")
+
+    def display(self, amount: float, short: bool=False, zero_msg: str="nothing") -> str:
+        if not amount:
+            return zero_msg
+        if short:
+            return "%g coins" % amount
+        if amount == int(amount):
+            return "%d %s" % (int(amount), lang.pluralize("coin", int(amount)))
+        return "%g coins" % amount
+
+    def to_float(self, coins: Union[str, Dict[str, float]]) -> float:
+        if isinstance(coins, str):
+            return self.roundoff(float(coins))
+        return self.roundoff(sum(coins.values()))
+
+
 def parse_time(args: Sequence[str]) -> datetime.time:
     """parses a time from args like: 13:44:59, or like a duration such as 1h 30m 15s"""
     try:

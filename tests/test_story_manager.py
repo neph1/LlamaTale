@@ -16,7 +16,7 @@ from tale.errors import SecurityViolation
 from tale.llm.dynamic_story import DynamicStory
 from tale.llm.LivingNpc import LivingNpc
 from tale.llm.responses.LocationResponse import LocationResponse
-from tale.story import StoryConfig, GameMode, MoneyType, TickMethod
+from tale.story import StoryConfig, GameMode, MoneyType, TickMethod, DEFAULT_RANDOM_EVENT_CHANCE
 from tale.skills.skills import SkillType
 from tale.story_context import StoryContext
 from tale.story_manager import StoryManager, register, current, get
@@ -70,6 +70,15 @@ class TestConfig():
         config = mgr.get_config()
         assert config["name"] == "New Name"
         assert config["world_mood"] == 4
+
+    def test_set_config_random_events_coerced(self):
+        mgr = StoryManager(make_story())
+        mgr.set_config(random_events=True)
+        assert mgr.story.config.random_events == DEFAULT_RANDOM_EVENT_CHANCE
+        mgr.set_config(random_events=0.3)
+        assert mgr.story.config.random_events == 0.3
+        mgr.set_config(random_events=False)
+        assert mgr.story.config.random_events == 0.0
 
     def test_set_config_context_wraps_string(self):
         mgr = StoryManager(make_story())

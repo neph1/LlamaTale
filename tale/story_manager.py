@@ -30,7 +30,8 @@ from tale.llm.dynamic_story import DynamicStory
 from tale.llm.responses.ActionResponse import ActionResponse
 from tale.llm.schemas import ActionSchema
 from tale.npc_defs import StationaryNpc
-from tale.story import GameMode
+from tale.quest import quest_from_dict
+from tale.story import GameMode, coerce_random_event_chance
 from tale.story_context import StoryContext
 from tale.zone import Zone
 
@@ -335,6 +336,8 @@ class StoryManager:
                     current = getattr(config, key)
                     if isinstance(current, enum.Enum) and isinstance(value, str):
                         value = _coerce_enum_field(key, value, type(current))
+                    if key == "random_events":
+                        value = coerce_random_event_chance(value)
                     setattr(config, key, value)
             if combat_type is not None:
                 ok, error = self._apply_combat_type(combat_type, lethal)
@@ -1445,6 +1448,29 @@ class StoryManager:
             if npc is None:
                 return False, f"npc '{name}' not found"
             npc.goal = goal
+            return True, ""
+
+    def set_npc_quest(self, name: str, quest: dict) -> tuple:
+        """Attach a quest to a live NPC (by name).
+
+        ``quest`` is a dict with 'type' ('give', 'talk' or 'kill') and
+        'target'; 'name', 'reason', 'giver', 'reward' and 'status' are
+        optional (see :func:`tale.quest.quest_from_dict`). A 'give' quest
+        completes when the player gives the target item to that NPC. The
+        quest persists in world.json on save. Returns
+        ``(success, error_message)``.
+        """
+        with self._lock:
+            npc = self._find_living(name)
+            if npc is None:
+                return False, f"npc '{name}' not found"
+            if not isinstance(npc, LivingNpc):
+                return False, f"npc '{name}' is not an LLM NPC (LivingNpc)"
+            try:
+                new_quest = quest_from_dict(quest or {}, default_giver=npc.name)
+            except ValueError as exc:
+                return False, str(exc)
+            npc.quest = new_quest
             return True, ""
 
     # -- beat-effect support ------------------------------------------------------

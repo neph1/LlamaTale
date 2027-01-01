@@ -2,6 +2,7 @@ import json
 
 import responses
 from tale import mud_context
+from tale import pubsub
 
 from tale.llm import llm_cache
 from tale.base import Exit, Item, Living, Location, ParseResult, Weapon
@@ -11,6 +12,8 @@ from tale.llm.dynamic_story import DynamicStory
 from tale.llm.llm_io import IoUtil
 from tale.llm.llm_utils import LlmUtil
 from tale.player import Player
+from tale.quest import Quest, QuestType
+from tale.scenario import QuestCompleted, story_events_topic
 from tale.skills.magic import MagicType
 from tale.skills.skills import SkillType
 from tale.skills.weapon_type import WeaponType
@@ -257,6 +260,58 @@ class TestLivingNpcActions():
         self.npc.notify_action(ParseResult(verb='say', unparsed='Testy, how are you?'), self.npc2)
         assert said == ['Testy, how are you?']
 
+    def test_handle_item_result_give_narration(self):
+        # regression: the deferred give narration must name the actual giver
+        # and receiver; previously it read "test gives jug of ale to test"
+        # because the {Actor} placeholder resolves to the speaking npc
+        player = Player(name='player', gender='m')
+        self.location.insert(player, actor=None)
+        ale = Item(name="ale", short_descr="jug of ale", descr="Ale.")
+        player.insert(ale, actor=None)
+        item_result = ItemHandlingResult(item='ale', to=self.npc.title)
+
+        assert self.npc.handle_item_result(item_result, player) == True
+        assert self.npc.search_item('ale', include_location=False) == ale
+        assert player.search_item('ale', include_location=False) is None
+        narrations = [m for m in self.msg_trace_npc.messages if 'gives' in m]
+        assert narrations, self.msg_trace_npc.messages
+        assert any("Player gives ale to test" in m for m in narrations), self.msg_trace_npc.messages
+        assert not any("{Actor}" in m for m in self.msg_trace_npc.messages)
+
+    def test_give_to_npc_completes_quest(self):
+        # a targeted give broadcast must move the item, complete a matching
+        # GIVE quest (publishing QuestCompleted synchronously) and clear the
+        # quest from the npc; this is the handler that do_give delegates to
+        item = Item(name="ale", short_descr="jug of ale", descr="Ale.")
+        player = Player(name='player', gender='m')
+        self.location.insert(player, actor=None)
+        player.insert(item, actor=None)
+        self.npc.quest = Quest(name='ale run', type=QuestType.GIVE, target='ale', giver='test')
+        said = []
+        self.npc.do_say = lambda what_happened, actor: said.append(what_happened)
+
+        events = []
+
+        class Listener(pubsub.Listener):
+            def pubsub_event(self, topicname, event):
+                events.append(event)
+
+        listener = Listener()
+        topic = story_events_topic()
+        topic.subscribe(listener)
+        try:
+            parsed = ParseResult(verb='give', unparsed='ale to test', who_list=[item, self.npc])
+            self.npc.notify_action(parsed, player)
+        finally:
+            topic.unsubscribe(listener)
+
+        assert self.npc.search_item('ale', include_location=False) == item
+        assert player.search_item('ale', include_location=False) is None
+        assert self.npc.quest is None  # completed and cleared
+        assert any(isinstance(e, QuestCompleted) and e.quest == 'ale run' and e.target == 'ale'
+                   for e in events), events
+        assert said  # the npc still reacts with dialogue
+
     @responses.activate
     def test_do_react(self):
         mud_context.config.server_tick_method = 'TIMER'
@@ -294,12 +349,15 @@ class TestLivingNpcActions():
     def test_give_action(self):
         item = Item(name="test item", short_descr="test item", descr="A test item.")
         self.npc.init_inventory([item])
+        # the corrected narration names the true recipient, so the recipient
+        # npc reacts to the broadcast give; stub its dialogue (no LLM here)
+        self.npc2.do_say = lambda what_happened, actor: None
         responses.add(responses.POST, self.dummy_backend_config['URL'] + self.dummy_backend_config['ENDPOINT'],
                   json={'results':[{'text':'{"actions":[{"action":"give", "target":"actor", "item":"test item", "text":"", "goal":"", "thoughts":""}]}'}]}, status=200)
         self.npc.autonomous_action()
         assert self.npc.search_item('test item', include_location=False) == None
         assert(self.npc2.search_item('test item', include_location=False))
-        assert ["test : Test gives test item to test\n"] == self.msg_trace_npc.messages
+        assert ["test : Test gives test item to actor\n"] == self.msg_trace_npc.messages
 
     def test_move_action(self):
         # Add your test code here
@@ -319,12 +377,15 @@ class TestLivingNpcActions():
     def test_give_action(self):
         item = Item(name="test item", short_descr="test item", descr="A test item.")
         self.npc.init_inventory([item])
+        # the corrected narration names the true recipient, so the recipient
+        # npc reacts to the broadcast give; stub its dialogue (no LLM here)
+        self.npc2.do_say = lambda what_happened, actor: None
         responses.add(responses.POST, self.dummy_backend_config['URL'] + self.dummy_backend_config['ENDPOINT'],
                   json={'results':[{'text':'{"actions":[{"action":"give", "target":"actor", "item":"test item", "text":"", "goal":"", "thoughts":""}]}'}]}, status=200)
         self.npc.autonomous_action()
         assert self.npc.search_item('test item', include_location=False) == None
         assert(self.npc2.search_item('test item', include_location=False))
-        assert ["test : Test gives test item to test\n\n"] == self.msg_trace_npc.messages
+        assert ["test : Test gives test item to actor\n\n"] == self.msg_trace_npc.messages
 
     @responses.activate
     def test_move_action(self):

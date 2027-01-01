@@ -160,7 +160,9 @@ def do_drop(player: Player, parsed: base.ParseResult, ctx: util.Context) -> Gene
                     player.tell_object_location(item, container)
                 drop_stuff([item], container)
             else:
-                # perhaps it's some money then?
+                # perhaps it's some money then? (only in worlds with a money system)
+                if ctx.driver.moneyfmt is None:
+                    raise ActionRefused("You don't have %s." % lang.a(arg))
                 try:
                     amount = ctx.driver.moneyfmt.parse(parsed.args)
                 except ParseError:
@@ -580,6 +582,15 @@ def do_give(player: Player, parsed: base.ParseResult, ctx: util.Context) -> Gene
                         raise ActionRefused("You keep your money.")
     if parsed.unrecognized:
         raise ParseError("You don't have %s." % lang.join(parsed.unrecognized))
+    # Delegate gives to a single LLM NPC target before the inventory check:
+    # the driver's action broadcast lets the npc's notify_action handler own
+    # the give (item move, quest completion check, dialogue), and that handler
+    # may already have moved the item by the time this async dialog runs -
+    # which would otherwise trip the inventory check below spuriously.
+    living_targets = [who for who in parsed.who_info if isinstance(who, base.Living)]
+    if "all" not in parsed.args and len(living_targets) == 1 \
+            and _llm_npc_handles_give(player, parsed, living_targets[0]):
+        return
     if player.inventory_size == 0:
         raise ActionRefused("You're not carrying anything.")
     # check for "all"
@@ -616,6 +627,30 @@ def do_give(player: Player, parsed: base.ParseResult, ctx: util.Context) -> Gene
         return
     else:
         raise ActionRefused("It's not clear who you want to give things to.")
+
+
+def _llm_npc_handles_give(player: Player, parsed: base.ParseResult, target: base.Living) -> bool:
+    """Whether an LLM NPC target handles this give itself via the action broadcast.
+
+    The driver broadcasts the parsed action to the location's livings after
+    the command runs (enable_notify_action), and a targeted LivingNpc then
+    performs the give in its notify_action: it moves the item, runs the quest
+    completion check and produces the dialogue. This command must not also
+    move the items - the second mover fails noisily and quest completion
+    would depend on which of the two runs first. Delegation is only safe when
+    every resolved item is held by the player (the handler will move it) or
+    already held by the target (the handler already moved it); items lying
+    elsewhere fall through to the normal error paths.
+    """
+    from tale.llm.LivingNpc import LivingNpc   # lazy import: avoid import cycles
+    if not isinstance(target, LivingNpc):
+        return False
+    for who in parsed.who_info:
+        if isinstance(who, base.Item):
+            holder = who.contained_in
+            if holder is not player and holder is not target:
+                return False
+    return True
 
 
 def give_stuff(player: Player, items: Iterable[base.Item], target_name: str, target: Union[base.Living, base.Item, base.Exit]=None) -> None:

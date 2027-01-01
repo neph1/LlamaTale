@@ -1,6 +1,7 @@
 import datetime
 import datetime
 import json
+import pytest
 from typing import List
 from tale import load_items, util
 from tale.base import Exit, Living, Location, Weapon, Wearable
@@ -12,8 +13,9 @@ from tale.mob_spawner import MobSpawner
 from tale.llm.responses.ActionResponse import ActionResponse
 from tale.llm.schemas import ActionSchema
 from tale.npc_defs import StationaryMob, StationaryNpc, Trader
+from tale.quest import Quest, QuestStatus, QuestType, quest_from_dict, quest_to_dict
 from tale.races import BodyType
-from tale.story import GameMode, MoneyType, StoryConfig
+from tale.story import GameMode, MoneyType, StoryConfig, coerce_random_event_chance, DEFAULT_RANDOM_EVENT_CHANCE
 from tale.skills.weapon_type import WeaponType
 from tale.story_context import StoryContext
 from tale.wearable import WearLocation
@@ -42,6 +44,32 @@ class TestParseUtils():
 
         new_config = parse_utils.load_story_config(stored_config)
         assert(isinstance(new_config.context, StoryContext))
+
+    def test_coerce_random_event_chance(self):
+        assert coerce_random_event_chance(True) == DEFAULT_RANDOM_EVENT_CHANCE
+        assert coerce_random_event_chance(False) == 0.0
+        assert coerce_random_event_chance(0.2) == 0.2
+        assert coerce_random_event_chance(0) == 0.0
+        assert coerce_random_event_chance(5) == 1.0        # clamped to [0, 1]
+        assert coerce_random_event_chance(-1) == 0.0       # clamped
+        assert coerce_random_event_chance("0.3") == 0.3
+        assert coerce_random_event_chance("nonsense") == 0.0
+        assert coerce_random_event_chance(None) == 0.0
+
+    def test_load_story_config_random_events_coercion(self):
+        # legacy boolean configs and float chances both load correctly
+        base = parse_utils.load_json("tests/files/test_story_config.json")
+        for value, expected in ((True, DEFAULT_RANDOM_EVENT_CHANCE), (False, 0.0),
+                                (0.1, 0.1), (2, 1.0), (-1, 0.0)):
+            data = dict(base)
+            data['random_events'] = value
+            config = parse_utils.load_story_config(data)
+            assert config.random_events == expected, value
+        # unspecified means disabled
+        data = dict(base)
+        data.pop('random_events', None)
+        config = parse_utils.load_story_config(data)
+        assert config.random_events == 0.0
 
     def test_story_config_version_roundtrip(self):
         # regression: load_story_config hardcoded version "1.0", discarding the
@@ -523,6 +551,73 @@ class TestLoadNpcs:
         assert(loaded.action_history == ['Kobbo waved'])
         assert(loaded.goal == 'guard the grotto')
         assert(loaded.planned_actions == [])
+
+    def test_npc_quest_save_load_roundtrip(self):
+        locations = {'Royal grotto': Location('Royal grotto', 'A small grotto')}
+        npc = StationaryNpc(name='Kobbo', gender='m', age=42, personality='proud',
+                            race='kobold', title='Kobbo the King', descr='A kobold',
+                            short_descr='A kobold')
+        npc.location = locations['Royal grotto']
+        npc.quest = Quest(name='Shiny hoard', type=QuestType.GIVE, target='gold ring',
+                          reason='It is mine.', giver='Kobbo', reward={'value': 10})
+        npc.quest.start()
+
+        saved_npcs = parse_utils.save_npcs([npc])
+        json.dumps(saved_npcs)  # the saved story must be JSON serializable
+        saved_quest = saved_npcs['kobbo']['quest']
+        assert saved_quest['name'] == 'Shiny hoard'
+        assert saved_quest['type'] == 'give'
+        assert saved_quest['target'] == 'gold ring'
+        assert saved_quest['giver'] == 'Kobbo'
+        assert saved_quest['reward'] == {'value': 10}
+        assert saved_quest['status'] == int(QuestStatus.NOT_COMPLETED)
+
+        loaded_npcs = parse_utils.load_npcs(list(saved_npcs.values()), locations=locations)
+        loaded = loaded_npcs['Kobbo']
+        assert loaded.quest is not None
+        assert loaded.quest.name == 'Shiny hoard'
+        assert loaded.quest.type == QuestType.GIVE
+        assert loaded.quest.target == 'gold ring'
+        assert loaded.quest.reason == 'It is mine.'
+        assert loaded.quest.giver == 'Kobbo'
+        assert loaded.quest.reward == {'value': 10}
+        assert loaded.quest.status == QuestStatus.NOT_COMPLETED
+
+    def test_load_npc_with_malformed_quest(self):
+        # a bad quest dict must not take down the whole npc load
+        locations = {'Royal grotto': Location('Royal grotto', 'A small grotto')}
+        npc = StationaryNpc(name='Kobbo', gender='m', age=42, personality='proud',
+                            race='kobold', title='Kobbo the King', descr='A kobold',
+                            short_descr='A kobold')
+        npc.location = locations['Royal grotto']
+        saved_npcs = parse_utils.save_npcs([npc])
+        saved_npcs['kobbo']['quest'] = {'type': 'dance', 'target': 'gold ring'}
+        loaded_npcs = parse_utils.load_npcs(list(saved_npcs.values()), locations=locations)
+        assert 'Kobbo' in loaded_npcs
+        assert loaded_npcs['Kobbo'].quest is None
+
+    def test_quest_dict_helpers(self):
+        quest = quest_from_dict({'type': 'kill', 'target': 'giant rat'},
+                                default_giver='rosa hearthglow')
+        assert quest.type == QuestType.KILL
+        assert quest.giver == 'rosa hearthglow'
+        assert quest.status == QuestStatus.NOT_STARTED
+        as_dict = quest_to_dict(quest)
+        assert as_dict['type'] == 'kill'
+        assert as_dict['status'] == 0
+        # status and int type codes round-trip too
+        quest.complete()
+        restored = quest_from_dict(quest_to_dict(quest))
+        assert restored.status == QuestStatus.COMPLETED
+        restored = quest_from_dict({'type': 1, 'target': 'rosa', 'status': 2})
+        assert restored.type == QuestType.TALK
+        assert restored.status == QuestStatus.COMPLETED
+        with pytest.raises(ValueError):
+            quest_from_dict({'type': 'give'})
+        with pytest.raises(ValueError):
+            quest_from_dict({'type': 'sing', 'target': 'x'})
+        with pytest.raises(ValueError):
+            quest_from_dict('not a dict')
 
     def test_save_load_roundtrip_preserves_npc_types(self):
         # regression: save_npcs wrote inverted types (StationaryNpc -> 'Mob',

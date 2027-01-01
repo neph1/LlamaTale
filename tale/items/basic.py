@@ -253,7 +253,12 @@ class Food(Item):
 class Money(Item):
     """Some money that is lying around. When picked up, it's added to the money the creature is carrying."""
     def __init__(self, name: str, value: float, *, title: str="", short_descr: str="") -> None:
-        mft = mud_context.driver.moneyfmt
+        mft = mud_context.driver.moneyfmt if mud_context.driver is not None else None
+        if mft is None:
+            # Worlds without a money system (MoneyType.NOTHING) leave driver.moneyfmt
+            # unset, but Money items can still appear in world data (e.g. LLM-generated
+            # NPC inventories); fall back to generic wording instead of crashing.
+            mft = util.MoneyFormatterGeneric()
         if value <= 0.0:
             raise ValueError("attempt to create money with value <= 0")
         if not title:

@@ -14,8 +14,9 @@ from tale.skills.magic import MagicType
 from tale.npc_defs import StationaryMob, StationaryNpc, Trader
 from tale.races import BodyType, UnarmedAttack
 from tale.mob_spawner import MobSpawner
+from tale.quest import quest_from_dict, quest_to_dict
 from tale.scenario import Beat, load_beats
-from tale.story import GameMode, MoneyType, TickMethod, StoryConfig
+from tale.story import GameMode, MoneyType, TickMethod, StoryConfig, coerce_random_event_chance
 from tale.combat import parse_combat_type
 from tale.story_context import StoryContext
 from tale.skills.skills import SkillType
@@ -173,6 +174,12 @@ def load_npc(npc: dict, name: str = None, npc_type: str = 'Mob', roaming = False
 
     if parse_occupation and new_npc.stats.bodytype in wearable.dressable_body_types:
         equip_npc(new_npc, world_items)
+
+    if npc.get('quest', None) and isinstance(new_npc, LivingNpc):
+        try:
+            new_npc.quest = quest_from_dict(npc['quest'], default_giver=new_npc.name)
+        except ValueError as exc:
+            print(f"Error loading quest for npc {name}: {exc}")
     return new_npc
 
 
@@ -241,7 +248,7 @@ def load_story_config(json_file: dict):
     config.image_gen = json_file.get('image_gen', config.image_gen)
     config.epoch = _parse_epoch(json_file.get('epoch'))
     config.day_night = json_file.get('day_night', config.day_night)
-    config.random_events = json_file.get('random_events', config.random_events)
+    config.random_events = coerce_random_event_chance(json_file.get('random_events', config.random_events))
     config.description = json_file.get('description', '')
     config.tags = json_file.get('tags', [])
     config.llamatale_min_version = json_file.get('llamatale_min_version', '')
@@ -586,6 +593,8 @@ def save_npcs(creatures: list) -> dict:
             stored_npc['goal'] = npc.goal
             stored_npc['autonomous'] = npc.autonomous
             stored_npc['aggressive'] = npc.aggressive
+            if npc.quest:
+                stored_npc['quest'] = quest_to_dict(npc.quest)
 
         
         npcs[npc.name.lower()] = stored_npc

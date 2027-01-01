@@ -1,7 +1,7 @@
 from copy import deepcopy
 import random
 from typing import Tuple
-from tale import load_items, parse_utils, races
+from tale import load_items, parse_utils, races, util
 from tale.base import Location
 from tale.coord import Coord
 from tale.llm import llm_config
@@ -300,16 +300,24 @@ class WorldBuilding():
 
         try:
             model = self.io_util.structured_request(request_body, prompt=prompt, model=SpawnSchema, context=context.to_prompt_string())
-            creatures = [n.model_dump() for n in model.npcs]
-            creatures.extend(model.mobs)
+            # names already present in the location (or spawned earlier in this
+            # batch): never insert a duplicate
+            existing = {i.name.lower() for i in location.items}
+            existing.update(l.name.lower() for l in location.livings)
+            creatures = [n.model_dump() for n in model.npcs if n.name and n.name.strip()]
+            creatures.extend(m for m in model.mobs if isinstance(m, str) and m.strip())
             creatures = parse_utils.replace_creature_with_world_creature(creatures, world_creatures)
             creatures = parse_utils.load_npcs(creatures, world_items = world_items, parse_occupation=True)
             for c in creatures.values():
+                if c.name.lower() in existing:
+                    continue
+                existing.add(c.name.lower())
                 location.insert(c)
             items = []
             for item in model.items:
                 if isinstance(item, str):
-                    items.append({'name': item, 'type': 'Other'})
+                    if item.strip():
+                        items.append({'name': item, 'type': 'Other'})
                 else:
                     items.append(item.model_dump())
             if world_items:
@@ -318,10 +326,15 @@ class WorldBuilding():
                 items = []
             items = load_items.load_items(items)
             for i in items.values():
+                if i.name.lower() in existing:
+                    continue
+                existing.add(i.name.lower())
                 location.insert(i)
             return True
-        except Exception as exc:
-            print(exc)
+        except Exception:
+            # record spawn failures in the crash log instead of only printing
+            # them, so they are visible and smoke tests can catch them
+            util.log_crash()
             return False
 
     def generate_note_lore(self, context: WorldGenerationContext, zone_info: str) -> str:

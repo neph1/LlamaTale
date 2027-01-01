@@ -143,7 +143,7 @@ class TestServerCreation():
         "set_story_context", "set_beat", "set_start_location",
         "save", "load", "export_story",
         "set_location_description", "add_exit", "remove_exit", "set_exit_state",
-        "move_npc", "npc_say", "npc_attack", "npc_do", "set_npc_goal",
+        "move_npc", "npc_say", "npc_attack", "npc_do", "set_npc_goal", "set_npc_quest",
         "add_trap", "get_trap", "remove_trap", "arm_trap", "disarm_trap",
         "npc_act", "trigger_narrative_event",
         "generate_world_items", "generate_world_creatures", "generate_start_zone", "generate_location",
@@ -710,6 +710,43 @@ class TestLiveMutationTools():
         mcp = create_server(mgr)
         success, error = tool_result(mcp, "set_npc_goal", {"name": "noone", "goal": "x"})
         assert success is False and "not found" in error
+
+    def test_set_npc_quest(self):
+        mgr = make_manager()
+        self._seed(mgr)
+        mcp = create_server(mgr)
+        success, error = tool_result(mcp, "set_npc_quest", {
+            "name": "goblin",
+            "quest": {"name": "Torch run", "type": "give", "target": "torch",
+                      "reason": "I need light."}})
+        assert success is True and error == ""
+        quest = mgr.story.world.get_npc("goblin").quest
+        assert quest is not None
+        assert quest.name == "Torch run"
+        assert str(quest.type) == "give"
+        assert quest.target == "torch"
+        assert quest.reason == "I need light."
+        assert quest.giver == "goblin"  # defaults to the npc's name
+
+    def test_set_npc_quest_unknown(self):
+        mgr = make_manager()
+        self._seed(mgr)
+        mcp = create_server(mgr)
+        success, error = tool_result(mcp, "set_npc_quest", {
+            "name": "noone", "quest": {"type": "give", "target": "torch"}})
+        assert success is False and "not found" in error
+
+    def test_set_npc_quest_invalid(self):
+        mgr = make_manager()
+        self._seed(mgr)
+        mcp = create_server(mgr)
+        success, error = tool_result(mcp, "set_npc_quest", {
+            "name": "goblin", "quest": {"type": "dance", "target": "torch"}})
+        assert success is False and "unknown quest type" in error
+        success, error = tool_result(mcp, "set_npc_quest", {
+            "name": "goblin", "quest": {"type": "give"}})
+        assert success is False and "target" in error
+        assert mgr.story.world.get_npc("goblin").quest is None
 
     def test_npc_do_move(self):
         mgr = make_manager()
