@@ -9,7 +9,7 @@ import tale.llm.llm_cache as llm_cache
 from tale import mud_context
 from tale import zone
 from tale import util
-from tale.base import Location
+from tale.base import Location, Item, Living
 from tale.coord import Coord
 from tale.json_story import JsonStory
 from tale.llm.llm_utils import LlmUtil
@@ -531,6 +531,32 @@ class TestWorldBuilding():
         assert(len(location.items) == 0)
         assert(location.search_living('grumpy') is not None)
         assert(location.search_living('wolf') is None)
+
+    def test_generate_random_spawn_no_duplicates(self):
+        # regression: random spawns must not duplicate items or npcs that are
+        # already present in the location, nor duplicates within one spawn batch
+        location = Location(name='Outside')
+        location.insert(Item(name='sword', descr='A sword.'), actor=None)
+        location.insert(Living(name='wolf', gender='m'), actor=None)
+        self.llm_util._world_building.io_util.response = '{"items":["sword","shield","shield"], "npcs":[{"name": "grumpy dwarf", "level":10, "race": "dwarf"}], "mobs":["wolf"]}'
+
+        world_items = [{'name':'sword', 'type': 'Weapon', 'value': 100, 'weapon_type': 'ONE_HANDED'},
+                       {'name':'shield', 'type': 'Weapon', 'value': 50, 'weapon_type': 'ONE_HANDED'}]
+        world_creatures = [{'name': 'wolf', 'body': 'Creature', 'unarmed_attack': 'BITE', 'hp':10, 'level':10}]
+        zone_info = Zone.from_json(json.loads(self.generated_zone)).get_info()
+        world_generation_context = WorldGenerationContext(story_context=self.story.config.context, story_type=self.story.config.type, world_info='', world_mood=0)
+
+        result = self.llm_util._world_building.generate_random_spawn(location,
+                                                            context=world_generation_context,
+                                                            zone_info=zone_info,
+                                                            world_creatures=world_creatures,
+                                                            world_items=world_items)
+        assert result
+        item_names = [i.name for i in location.items]
+        assert item_names.count('sword') == 1      # pre-existing, not duplicated
+        assert item_names.count('shield') == 1     # batch duplicate inserted once
+        assert len([l for l in location.livings if l.name == 'wolf']) == 1          # pre-existing
+        assert len([l for l in location.livings if l.name == 'grumpy dwarf']) == 1
 
     def test_issue_overwriting_exits(self):
         """ User walks west and enters Rocky Cliffs, When returning east, the exits are overwritten."""

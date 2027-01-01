@@ -31,7 +31,7 @@ from tale.llm.responses.ActionResponse import ActionResponse
 from tale.llm.schemas import ActionSchema
 from tale.npc_defs import StationaryNpc
 from tale.quest import quest_from_dict
-from tale.story import GameMode
+from tale.story import GameMode, coerce_random_event_chance
 from tale.story_context import StoryContext
 from tale.zone import Zone
 
@@ -336,6 +336,8 @@ class StoryManager:
                     current = getattr(config, key)
                     if isinstance(current, enum.Enum) and isinstance(value, str):
                         value = _coerce_enum_field(key, value, type(current))
+                    if key == "random_events":
+                        value = coerce_random_event_chance(value)
                     setattr(config, key, value)
             if combat_type is not None:
                 ok, error = self._apply_combat_type(combat_type, lethal)

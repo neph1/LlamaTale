@@ -32,7 +32,7 @@ from tale.zone import Zone
 
 from . import __version__ as tale_version_str, _check_required_libraries
 from . import mud_context, errors, util, cmds, player, pubsub, charbuilder, lang, verbdefs, vfs, base, combat, stealth, pack, parse_utils
-from .story import TickMethod, GameMode, MoneyType, CombatType, StoryBase
+from .story import TickMethod, GameMode, MoneyType, CombatType, StoryBase, coerce_random_event_chance
 from .tio import DEFAULT_SCREEN_WIDTH
 from .races import playable_races
 from .errors import StoryCompleted
@@ -744,7 +744,7 @@ class Driver(pubsub.Listener):
             if not result:
                 raise errors.ActionRefused("Reached max attempts when building location: " + target_location.name + ". You can try entering again.")
                     
-        elif random.random() < 0.2 and isinstance(self.story, DynamicStory):
+        elif isinstance(self.story, DynamicStory) and random.random() < coerce_random_event_chance(self.story.config.random_events):
             dynamic_story = typing.cast(DynamicStory, self.story)
             zone = dynamic_story.find_zone(location=target_location.name)
             self.llm_util.generate_random_spawn(target_location, zone.get_info())

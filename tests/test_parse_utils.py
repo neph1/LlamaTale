@@ -15,7 +15,7 @@ from tale.llm.schemas import ActionSchema
 from tale.npc_defs import StationaryMob, StationaryNpc, Trader
 from tale.quest import Quest, QuestStatus, QuestType, quest_from_dict, quest_to_dict
 from tale.races import BodyType
-from tale.story import GameMode, MoneyType, StoryConfig
+from tale.story import GameMode, MoneyType, StoryConfig, coerce_random_event_chance, DEFAULT_RANDOM_EVENT_CHANCE
 from tale.skills.weapon_type import WeaponType
 from tale.story_context import StoryContext
 from tale.wearable import WearLocation
@@ -44,6 +44,32 @@ class TestParseUtils():
 
         new_config = parse_utils.load_story_config(stored_config)
         assert(isinstance(new_config.context, StoryContext))
+
+    def test_coerce_random_event_chance(self):
+        assert coerce_random_event_chance(True) == DEFAULT_RANDOM_EVENT_CHANCE
+        assert coerce_random_event_chance(False) == 0.0
+        assert coerce_random_event_chance(0.2) == 0.2
+        assert coerce_random_event_chance(0) == 0.0
+        assert coerce_random_event_chance(5) == 1.0        # clamped to [0, 1]
+        assert coerce_random_event_chance(-1) == 0.0       # clamped
+        assert coerce_random_event_chance("0.3") == 0.3
+        assert coerce_random_event_chance("nonsense") == 0.0
+        assert coerce_random_event_chance(None) == 0.0
+
+    def test_load_story_config_random_events_coercion(self):
+        # legacy boolean configs and float chances both load correctly
+        base = parse_utils.load_json("tests/files/test_story_config.json")
+        for value, expected in ((True, DEFAULT_RANDOM_EVENT_CHANCE), (False, 0.0),
+                                (0.1, 0.1), (2, 1.0), (-1, 0.0)):
+            data = dict(base)
+            data['random_events'] = value
+            config = parse_utils.load_story_config(data)
+            assert config.random_events == expected, value
+        # unspecified means disabled
+        data = dict(base)
+        data.pop('random_events', None)
+        config = parse_utils.load_story_config(data)
+        assert config.random_events == 0.0
 
     def test_story_config_version_roundtrip(self):
         # regression: load_story_config hardcoded version "1.0", discarding the
