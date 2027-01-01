@@ -318,6 +318,31 @@ class TestGiveCommand():
         assert self.player.search_item('ale', include_location=False) == self.ale
         assert npc.search_item('ale', include_location=False) is None
 
+    def test_give_to_llm_npc_already_moved_no_spurious_error(self):
+        # regression: in the real driver the npc's broadcast handler can move
+        # the item before this async dialog runs, leaving the inventory empty;
+        # do_give must delegate silently instead of raising
+        # "You're not carrying anything."
+        npc = LivingNpc('test', 'f', age=30)
+        self.location.insert(npc, actor=None)
+        # simulate the broadcast handler having moved the item already
+        self.player.remove(self.ale, actor=self.player)
+        npc.insert(self.ale, actor=npc)
+        list(normal.do_give(self.player, self._give_parse(self.ale, npc), self.context))
+        assert npc.search_item('ale', include_location=False) == self.ale
+        assert self.player.search_item('ale', include_location=False) is None
+
+    def test_give_floor_item_to_llm_npc_still_errors(self):
+        # an item that is neither held by the player nor already with the
+        # target must not be delegated away silently: the normal error paths
+        # still apply
+        npc = LivingNpc('test', 'f', age=30)
+        self.location.insert(npc, actor=None)
+        self.player.remove(self.ale, actor=self.player)
+        self.location.insert(self.ale)   # the ale lies on the floor
+        with pytest.raises(ActionRefused, match="not carrying anything"):
+            list(normal.do_give(self.player, self._give_parse(self.ale, npc), self.context))
+
     def test_give_to_player_still_moves_item(self):
         # control: non-LLM livings are still handled by the command itself
         # (a Player accepts given items; a plain Living refuses them by default)
